@@ -1,0 +1,26 @@
+services:
+  arrcadia:
+    build: .
+    container_name: arrcadia
+    restart: unless-stopped
+    environment:
+      ARRCADIA_MASTER_KEY: "${ARRCADIA_MASTER_KEY:?Generate a key in .env before starting}"
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - arrcadia_data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  arrcadia_data:
