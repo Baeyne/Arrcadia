@@ -394,7 +394,7 @@ function truenasRpc(entry, method, params) {
         const id = ++nextId;
         pending.set(id, { resolve: resolveCall, reject: rejectCall });
         try {
-          socket.send(JSON.stringify({ id, msg: "method", method: methodName, params: callParams }));
+          socket.send(JSON.stringify({ jsonrpc: "2.0", id, method: methodName, params: callParams }));
         } catch (error) {
           pending.delete(id);
           rejectCall(error);
@@ -413,8 +413,14 @@ function truenasRpc(entry, method, params) {
       if (!message || !pending.has(message.id)) return;
       const request = pending.get(message.id);
       pending.delete(message.id);
-      if (message.error) request.reject(new Error("TrueNAS API request failed."));
-      else request.resolve(message.result);
+      if (message.error) {
+        const detail = typeof message.error.message === "string" ? message.error.message.trim() : "";
+        request.reject(new HttpError(502, detail
+          ? `TrueNAS API rejected the request: ${detail}`
+          : "TrueNAS API rejected the request."));
+      } else {
+        request.resolve(message.result);
+      }
     });
 
     socket.addEventListener("open", () => {

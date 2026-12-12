@@ -28,6 +28,8 @@ class FakeWebSocket extends EventTarget {
   send(serialized) {
     const request = JSON.parse(serialized);
     trueNASRequests.push(request);
+    assert.equal(request.jsonrpc, "2.0");
+    assert.equal(request.msg, undefined);
     let result;
     if (request.method === "auth.login_ex") {
       assert.deepEqual(request.params, [{
@@ -43,7 +45,7 @@ class FakeWebSocket extends EventTarget {
       result = { total_bytes: 1000000000, free_bytes: 250000000, avail_bytes: 200000000 };
     }
     queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
-      data: JSON.stringify({ id: request.id, result })
+      data: JSON.stringify({ jsonrpc: "2.0", id: request.id, result })
     })));
   }
 
