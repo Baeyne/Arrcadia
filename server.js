@@ -329,24 +329,19 @@ function listFrom(value, keys = []) {
   return [];
 }
 
-function mediaPosterUrl(item) {
+function tmdbPosterUrl(posterPath) {
+  if (typeof posterPath !== "string" || !/^\/[a-z0-9._/-]+$/i.test(posterPath) || posterPath.includes("..")) return "";
+  return `https://image.tmdb.org/t/p/w500${posterPath}`;
+}
+
+function libraryPosterUrl(item, source) {
   const poster = Array.isArray(item.images)
     ? item.images.find((image) => String(image.coverType || "").toLowerCase() === "poster")
     : null;
-  if (!poster || typeof poster.remoteUrl !== "string") return "";
-  try {
-    const url = new URL(poster.remoteUrl);
-    return url.protocol === "https:" &&
-      url.hostname === "image.tmdb.org" &&
-      !url.username &&
-      !url.password &&
-      !url.port &&
-      url.pathname.startsWith("/t/p/")
-      ? `${url.origin}${url.pathname}`
-      : "";
-  } catch {
-    return "";
-  }
+  const mediaId = Number(item.id);
+  return poster && Number.isSafeInteger(mediaId) && mediaId > 0
+    ? `/api/library/${source.toLowerCase()}/${mediaId}/poster`
+    : "";
 }
 
 function mediaLibraryEntry(item, kind, source) {
@@ -363,7 +358,7 @@ function mediaLibraryEntry(item, kind, source) {
     kind,
     year: String(item.year || ""),
     tmdbId: Number(item.tmdbId) || null,
-    posterUrl: mediaPosterUrl(item),
+    posterUrl: libraryPosterUrl(item, source),
     overview: String(item.overview || ""),
     detail,
     quality: source,
@@ -414,6 +409,7 @@ function normalizeRequest(item, metadata = {}) {
     date,
     kind,
     tmdbId,
+    posterUrl: metadata.posterUrl || tmdbPosterUrl(media.posterPath),
     overview: String(metadata.overview || media.overview || (metadata.error ? `Metadata lookup failed: ${metadata.error}` : "")),
     status: rawStatus === 1 || statusValue === "pending"
       ? "pending"
@@ -455,6 +451,7 @@ async function fetchRequestMetadata(entry, request) {
     const metadata = {
       title: String(details.title || details.name || ""),
       year: String(details.releaseDate || details.firstAirDate || "").slice(0, 4),
+      posterUrl: tmdbPosterUrl(details.posterPath),
       overview: String(details.overview || "")
     };
     if (!metadata.title) throw new HttpError(502, "Seerr returned no title for this TMDB item.");
@@ -480,16 +477,18 @@ async function enrichSeerrRequests(entry, rawRequests, library) {
       if (!request.tmdbId) continue;
       const hasTitle = request.title !== `${request.kind} #${request.tmdbId}` && request.title !== "Untitled";
       const hasYear = /^\d{4}$/.test(request.meta.split(" · ").pop());
-      if (hasTitle && hasYear) continue;
+      if (hasTitle && hasYear && request.posterUrl) continue;
       const libraryKind = request.kind === "Movie" ? "movies" : "series";
       const match = libraryByTmdbId.get(`${libraryKind}:${request.tmdbId}`);
       const matchedYear = match && (match.year || (hasYear ? request.meta.split(" · ").pop() : ""));
-      if (match && match.title !== "Untitled" && matchedYear) {
+      const matchedPosterUrl = request.posterUrl || (match && match.posterUrl);
+      if (match && match.title !== "Untitled" && matchedYear && matchedPosterUrl) {
         normalized[index] = {
           ...request,
           title: hasTitle ? request.title : match.title,
           meta: `${request.kind === "Movie" ? "Movie" : "TV Series"}${matchedYear ? ` · ${matchedYear}` : ""}`,
-          overview: request.overview || match.detail
+          posterUrl: matchedPosterUrl,
+          overview: request.overview || match.overview || match.detail
         };
         continue;
       }
@@ -497,7 +496,8 @@ async function enrichSeerrRequests(entry, rawRequests, library) {
       if (match) {
         metadata.title = metadata.title || (match.title !== "Untitled" ? match.title : "");
         metadata.year = metadata.year || match.year;
-        metadata.overview = metadata.overview || match.detail;
+        metadata.posterUrl = metadata.posterUrl || match.posterUrl;
+        metadata.overview = metadata.overview || match.overview || match.detail;
       }
       normalized[index] = normalizeRequest(rawRequests[index], metadata);
     }
@@ -707,6 +707,27 @@ const mimeTypes = {
   ".svg": "image/svg+xml"
 };
 
+async function sendLibraryPoster(response, serviceId, entry, mediaId) {
+  const imageResponse = await serviceResponse(serviceId, entry, `MediaCover/${mediaId}/poster.jpg`);
+  const contentType = String(imageResponse.headers.get("content-type") || "").split(";")[0].toLowerCase();
+  if (!/^image\/(?:jpeg|png|webp|avif|gif)$/.test(contentType)) {
+    throw new HttpError(502, `${serviceInfo[serviceId].name} returned an invalid poster image.`);
+  }
+  const contentLength = Number(imageResponse.headers.get("content-length"));
+  const maxImageBytes = 8 * 1024 * 1024;
+  if (Number.isFinite(contentLength) && contentLength > maxImageBytes) {
+    throw new HttpError(502, "Poster image is too large.");
+  }
+  const image = Buffer.from(await imageResponse.arrayBuffer());
+  if (image.length > maxImageBytes) throw new HttpError(502, "Poster image is too large.");
+  response.writeHead(200, {
+    "Content-Type": contentType,
+    "Content-Length": image.length,
+    "Cache-Control": "private, max-age=3600"
+  });
+  response.end(image);
+}
+
 async function handleApi(request, response, url) {
   const pathname = url.pathname;
   if (pathname === "/api/health" && request.method === "GET") return sendJson(response, 200, { ok: true });
@@ -776,6 +797,17 @@ async function handleApi(request, response, url) {
 
   if (pathname === "/api/dashboard" && request.method === "GET") {
     return sendJson(response, 200, await loadDashboard());
+  }
+
+  const posterRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/(\d+)\/poster$/);
+  if (posterRoute) {
+    if (request.method !== "GET") throw new HttpError(405, "Method not allowed.");
+    const [, serviceId, mediaId] = posterRoute;
+    const entry = readConnections()[serviceId];
+    if (!entry || !entry.url || !entry.credentials || !entry.credentials.secret) {
+      throw new HttpError(404, "Library service is not configured.");
+    }
+    return sendLibraryPoster(response, serviceId, entry, mediaId);
   }
 
   const serviceRoute = pathname.match(/^\/api\/services\/([a-z]+)(?:\/(test))?$/);
@@ -862,4 +894,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { loadDashboard, writeConnections };
+module.exports = { loadDashboard, sendLibraryPoster, writeConnections };

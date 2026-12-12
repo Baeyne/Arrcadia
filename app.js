@@ -17,10 +17,26 @@ let downloadFilter = "all";
 let toastTimer;
 let dashboardRefreshTimer;
 
-function poster(label, style){return `<div class="poster ${style}"><span>${label}</span></div>`}
+function poster(label, style, imageUrl="", title=""){
+  const image=imageUrl?`<img class="poster-image" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(title)} poster" loading="lazy" referrerpolicy="no-referrer">`:"";
+  return `<div class="poster ${style}${imageUrl?" has-image":""}">${image}<span class="poster-fallback">${label}</span></div>`;
+}
+document.addEventListener("error",event=>{
+  const image=event.target;
+  if(!(image instanceof HTMLImageElement))return;
+  if(image.classList.contains("library-poster")){
+    const art=image.closest(".library-art");
+    if(art)art.classList.remove("has-poster");
+  }
+  if(image.classList.contains("poster-image")){
+    const art=image.closest(".poster");
+    if(art)art.classList.remove("has-image");
+  }
+  image.remove();
+},true);
 function requestMarkup(item, full=false){
   const kind=item.kind==="Movie"?"Movie":"Series";
-  return `<div class="request-row" data-request="${escapeHtml(item.id)}" data-title="${escapeHtml(item.title.toLowerCase())}">${poster(kind==="Movie"?"FILM":"SERIES",kind==="Movie"?"live-movie":"live-series")}<div class="request-info"><div class="request-title">${escapeHtml(item.title)}</div><div class="request-meta">${escapeHtml(item.meta)}<span class="bullet">·</span><span class="requester">@${escapeHtml(item.requester)}</span></div>${full&&item.overview?`<small class="request-overview">${escapeHtml(item.overview)}</small>`:""}</div>${full?`<div class="request-user">Requested by ${escapeHtml(item.requester)}<small>${escapeHtml(item.date)}</small></div>`:""}<span class="status-label ${item.status==="pending"?"downloading":"importing"}">${escapeHtml(item.status)}</span></div>`;
+  return `<div class="request-row" data-request="${escapeHtml(item.id)}" data-title="${escapeHtml(item.title.toLowerCase())}">${poster(kind==="Movie"?"FILM":"SERIES",kind==="Movie"?"live-movie":"live-series",item.posterUrl,item.title)}<div class="request-info"><div class="request-title">${escapeHtml(item.title)}</div><div class="request-meta">${escapeHtml(item.meta)}<span class="bullet">·</span><span class="requester">@${escapeHtml(item.requester)}</span></div>${full&&item.overview?`<small class="request-overview">${escapeHtml(item.overview)}</small>`:""}</div>${full?`<div class="request-user">Requested by ${escapeHtml(item.requester)}<small>${escapeHtml(item.date)}</small></div>`:""}<span class="status-label ${item.status==="pending"?"downloading":"importing"}">${escapeHtml(item.status)}</span></div>`;
 }
 function renderRequests(){
   const visible=requests.filter(item=>activeFilter==="all"||item.status===activeFilter);

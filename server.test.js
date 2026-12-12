@@ -10,7 +10,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "arrcadia-dashboard-test-"
 process.env.DATA_DIR = dataDir;
 process.env.ARRCADIA_MASTER_KEY = "ab".repeat(32);
 
-const { loadDashboard, writeConnections } = require("./server");
+const { loadDashboard, sendLibraryPoster, writeConnections } = require("./server");
 const credentials = {
   sonarr: { url: "http://sonarr.test:8989", credentials: { secret: "sonarr-secret" } },
   radarr: { url: "http://radarr.test:7878", credentials: { secret: "radarr-secret" } },
@@ -28,6 +28,11 @@ async function fakeServiceFetch(input, options = {}) {
   const url = new URL(input);
   if (url.hostname === "sonarr.test") {
     assert.equal(url.searchParams.get("apikey"), "sonarr-secret");
+    if (url.pathname === "/MediaCover/1/poster.jpg") {
+      return new Response(Buffer.from([255, 216, 255]), {
+        headers: { "Content-Type": "image/jpeg", "Content-Length": "3" }
+      });
+    }
     return url.pathname.endsWith("/system/status")
       ? jsonResponse({ version: "4.0" })
       : jsonResponse([{
@@ -59,13 +64,13 @@ async function fakeServiceFetch(input, options = {}) {
   if (url.hostname === "seerr.test") {
     assert.equal(options.headers["X-Api-Key"], "seerr-secret");
     if (url.pathname === "/api/v1/movie/99") {
-      return jsonResponse({ title: "Requested Movie", releaseDate: "2025-01-01", overview: "A movie synopsis." });
+      return jsonResponse({ title: "Requested Movie", releaseDate: "2025-01-01", posterPath: "/requested-movie.jpg", overview: "A movie synopsis." });
     }
     if (url.pathname === "/api/v1/movie/2") {
       return jsonResponse({ title: "Live Movie", releaseDate: "2024-01-01" });
     }
     if (url.pathname === "/api/v1/tv/101") {
-      return jsonResponse({ name: "Failed Series", firstAirDate: "2022-04-03", overview: "A series synopsis." });
+      return jsonResponse({ name: "Failed Series", firstAirDate: "2022-04-03", posterPath: "/failed-series.jpg", overview: "A series synopsis." });
     }
     return jsonResponse({
       results: [{
@@ -121,21 +126,24 @@ test("dashboard aggregates live service data without returning credentials", asy
   const dashboard = await loadDashboard();
   assert.equal(dashboard.services.every((service) => service.ok), true);
   assert.deepEqual(dashboard.library.map((item) => item.title), ["Live Series", "Live Movie"]);
-  assert.equal(dashboard.library[0].posterUrl, "https://image.tmdb.org/t/p/original/series.jpg");
+  assert.equal(dashboard.library[0].posterUrl, "/api/library/sonarr/1/poster");
   assert.equal(dashboard.library[0].overview, "A series overview.");
-  assert.equal(dashboard.library[1].posterUrl, "https://image.tmdb.org/t/p/original/movie.jpg");
+  assert.equal(dashboard.library[1].posterUrl, "/api/library/radarr/2/poster");
   assert.equal(dashboard.library[1].overview, "A movie overview.");
   assert.equal(dashboard.requests[0].title, "Requested Movie");
   assert.equal(dashboard.requests[0].meta, "Movie · 2025");
+  assert.equal(dashboard.requests[0].posterUrl, "https://image.tmdb.org/t/p/w500/requested-movie.jpg");
   assert.equal(dashboard.requests[0].overview, "A movie synopsis.");
   assert.equal(dashboard.requests[0].status, "pending");
   assert.equal(dashboard.requests[1].title, "Failed Series");
   assert.equal(dashboard.requests[1].meta, "TV Series · 2022");
+  assert.equal(dashboard.requests[1].posterUrl, "https://image.tmdb.org/t/p/w500/failed-series.jpg");
   assert.equal(dashboard.requests[1].overview, "A series synopsis.");
   assert.equal(dashboard.requests[1].kind, "Series");
   assert.equal(dashboard.requests[1].status, "failed");
   assert.equal(dashboard.requests[2].title, "Live Movie");
   assert.equal(dashboard.requests[2].meta, "Movie · 2024");
+  assert.equal(dashboard.requests[2].posterUrl, dashboard.library[1].posterUrl);
   assert.equal(dashboard.requests[2].status, "completed");
   assert.deepEqual(dashboard.downloads.map((item) => item.title), [
     "Live Download",
@@ -147,6 +155,19 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(dashboard.summary.activeDownloads, 2);
   assert.equal(dashboard.summary.libraryCount, 2);
   assert.equal(dashboard.summary.requestCount, 1);
+  const posterResponse = {};
+  await sendLibraryPoster({
+    writeHead(status, headers) {
+      posterResponse.status = status;
+      posterResponse.headers = headers;
+    },
+    end(body) {
+      posterResponse.body = body;
+    }
+  }, "sonarr", credentials.sonarr, "1");
+  assert.equal(posterResponse.status, 200);
+  assert.equal(posterResponse.headers["Content-Type"], "image/jpeg");
+  assert.deepEqual(posterResponse.body, Buffer.from([255, 216, 255]));
   const serializedDashboard = JSON.stringify(dashboard);
   for (const secret of ["sonarr-secret", "radarr-secret", "seerr-secret", "sabnzbd-secret", "qbit-password", "crafty-secret"]) {
     assert.equal(serializedDashboard.includes(secret), false);
