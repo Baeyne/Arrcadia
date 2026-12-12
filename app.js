@@ -9,13 +9,32 @@ const services = [
 const requests = [];
 const library = [];
 const downloads = [];
+let currentUser = null;
 let serviceHealth = [];
 let dashboardSummary = {};
-let activeFilter = "pending";
 let libraryFilter = "all";
 let downloadFilter = "all";
 let toastTimer;
 let dashboardRefreshTimer;
+const titleCollator = new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
+
+function isAdmin(){return currentUser&&currentUser.role==="admin"}
+function canManageMedia(){return currentUser&&["admin","moderator"].includes(currentUser.role)}
+function roleLabel(role){return ({admin:"Administrator",moderator:"Moderator",viewer:"Viewer"})[role]||"Viewer"}
+function setCurrentUser(user){
+  currentUser=user;
+  const displayName=user.displayName||user.username;
+  const initial=displayName.trim().charAt(0).toUpperCase()||"A";
+  document.getElementById("profile-avatar").textContent=initial;
+  document.getElementById("profile-name").textContent=displayName;
+  document.getElementById("profile-role").textContent=roleLabel(user.role);
+  document.getElementById("account-avatar").textContent=initial;
+  document.getElementById("account-name").textContent=displayName;
+  document.getElementById("account-role").textContent=`${roleLabel(user.role)} · ${user.username}`;
+  if(!isAdmin()&&["connections","users"].includes(settingsTab))settingsTab="general";
+  document.querySelectorAll(".admin-only").forEach(element=>element.hidden=!isAdmin());
+  document.getElementById("add-library-item").hidden=!canManageMedia();
+}
 
 function poster(label, style, imageUrl="", title=""){
   const image=imageUrl?`<img class="poster-image" src="${escapeHtml(imageUrl)}" alt="${escapeHtml(title)} poster" loading="lazy" referrerpolicy="no-referrer">`:"";
@@ -40,27 +59,34 @@ document.addEventListener("error",event=>{
 },true);
 function requestMarkup(item, full=false){
   const kind=item.kind==="Movie"?"Movie":"Series";
-  return `<div class="request-row" data-request="${escapeHtml(item.id)}" data-title="${escapeHtml(item.title.toLowerCase())}">${poster(kind==="Movie"?"FILM":"SERIES",kind==="Movie"?"live-movie":"live-series",item.posterUrl,item.title)}<div class="request-info"><div class="request-title">${escapeHtml(item.title)}</div><div class="request-meta">${escapeHtml(item.meta)}<span class="bullet">·</span><span class="requester">@${escapeHtml(item.requester)}</span></div>${full&&item.overview?`<small class="request-overview">${escapeHtml(item.overview)}</small>`:""}</div>${full?`<div class="request-user">Requested by ${escapeHtml(item.requester)}<small>${escapeHtml(item.date)}</small></div>`:""}<span class="status-label ${item.status==="pending"?"downloading":"importing"}">${escapeHtml(item.status)}</span></div>`;
+  const showRequester=isAdmin()&&item.requester;
+  const actions=full&&canManageMedia()
+    ?`<div class="request-actions">${item.status==="pending"?`<button class="small-action" data-request-action="approve" data-request-id="${escapeHtml(item.id)}">Approve</button><button class="small-action deny" data-request-action="decline" data-request-id="${escapeHtml(item.id)}">Decline</button>`:""}<button class="small-action deny" data-request-delete="${escapeHtml(item.id)}">Remove</button></div>`:"";
+  return `<div class="request-row" data-request="${escapeHtml(item.id)}" data-title="${escapeHtml(item.title.toLowerCase())}">${poster(kind==="Movie"?"FILM":"SERIES",kind==="Movie"?"live-movie":"live-series",item.posterUrl,item.title)}<div class="request-info"><div class="request-title">${escapeHtml(item.title)}</div><div class="request-meta">${escapeHtml(item.meta)}${showRequester?`<span class="bullet">·</span><span class="requester">@${escapeHtml(item.requester)}</span>`:""}</div>${full&&item.overview?`<small class="request-overview">${escapeHtml(item.overview)}</small>`:""}</div>${full?`<div class="request-user">${showRequester?`Requested by ${escapeHtml(item.requester)}`:""}<small>${escapeHtml(item.date)}</small></div>`:""}<span class="status-label ${item.status==="pending"?"downloading":"importing"}">${escapeHtml(item.status)}</span>${actions}</div>`;
 }
 function renderRequests(){
-  const visible=requests.filter(item=>activeFilter==="all"||item.status===activeFilter);
   const seerr=serviceHealth.find(item=>item.id==="seerr");
   const emptyMessage=seerr&&seerr.ok
-    ?`No ${escapeHtml(activeFilter)} requests returned by Seerr.`
+    ?"No requests returned by Seerr."
     :seerr&&seerr.configured?"Could not load requests. Check the Seerr connection status."
       :"Configure Seerr to load requests.";
-  document.getElementById("overview-request-list").innerHTML=visible.slice(0,3).map(r=>requestMarkup(r)).join("")||`<div class="empty-state">${emptyMessage}</div>`;
-  document.getElementById("full-request-list").innerHTML=visible.map(r=>requestMarkup(r,true)).join("")||`<div class="empty-state">${emptyMessage}</div>`;
-  const pending=requests.filter(item=>item.status==="pending").length;
-  document.getElementById("request-nav-count").textContent=pending;
-  document.getElementById("overview-request-count").textContent=pending;
-  document.getElementById("overview-request-count-label").textContent=pending;
-  document.getElementById("pending-request-count").textContent=pending;
+  document.getElementById("overview-request-list").innerHTML=requests.slice(0,3).map(r=>requestMarkup(r)).join("")||`<div class="empty-state">${emptyMessage}</div>`;
+  document.getElementById("full-request-list").innerHTML=requests.map(r=>requestMarkup(r,true)).join("")||`<div class="empty-state">${emptyMessage}</div>`;
+  document.getElementById("request-nav-count").textContent=requests.length;
+  document.getElementById("overview-request-count").textContent=requests.length;
+  document.getElementById("overview-request-count-label").textContent=requests.length;
 }
 function renderLibrary(filter=libraryFilter, search=""){
   libraryFilter=filter;
-  const items=library.filter(item=>(filter==="all"||item.kind===filter)&&item.title.toLowerCase().includes(search.toLowerCase()));
-  document.getElementById("library-grid").innerHTML=items.map(item=>`<article class="library-card"><div class="library-art art-live ${item.posterUrl?"has-poster":""}">${item.posterUrl?`<img class="library-poster" src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)} poster" loading="lazy" referrerpolicy="no-referrer">`:""}<span class="art-title">${escapeHtml(item.title)}</span><span class="library-type">${item.kind==="series"?"SERIES":"MOVIE"}</span></div><div class="library-details"><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.year)} · ${escapeHtml(item.detail)}</small>${item.overview?`<p class="library-overview">${escapeHtml(item.overview)}</p>`:""}<span class="quality">${escapeHtml(item.quality)}</span></div></article>`).join("")||`<div class="empty-state">No matching titles returned by your configured library services.</div>`;
+  const kindFilter=filter==="movies"?"movies":filter==="series"?"series":null;
+  const items=library.filter(item=>(!kindFilter||item.kind===kindFilter)&&item.title.toLowerCase().includes(search.toLowerCase())).sort((a,b)=>titleCollator.compare(a.title,b.title));
+  const seriesCount=library.filter(item=>item.kind==="series").length;
+  const movieCount=library.filter(item=>item.kind==="movies").length;
+  document.getElementById("library-all-count").textContent=library.length;
+  document.getElementById("library-series-count").textContent=`${seriesCount} Series`;
+  document.getElementById("library-movie-count").textContent=`${movieCount} Movies`;
+  document.getElementById("library-count-breakdown").hidden=filter!=="all";
+  document.getElementById("library-grid").innerHTML=items.map(item=>`<article class="library-card"><div class="library-art art-live ${item.posterUrl?"has-poster":""}">${item.posterUrl?`<img class="library-poster" src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)} poster" loading="lazy" referrerpolicy="no-referrer">`:""}<span class="art-title">${escapeHtml(item.title)}</span><span class="library-type">${item.kind==="series"?"SERIES":"MOVIE"}</span></div><div class="library-details"><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.year)} · ${escapeHtml(item.detail)}</small>${item.overview?`<p class="library-overview">${escapeHtml(item.overview)}</p>`:""}<span class="quality">${escapeHtml(item.quality)}</span></div>${canManageMedia()?`<div class="library-card-actions"><button class="small-action deny" data-library-delete="${item.source.toLowerCase()}" data-library-id="${item.serviceItemId}">Remove and delete files</button></div>`:""}</article>`).join("")||`<div class="empty-state">No matching titles returned by your configured library services.</div>`;
 }
 function downloadRows(items){
   const rows=items.map(d=>{
@@ -90,7 +116,8 @@ function renderServices(){
     else if(state&&state.ok&&(service.id==="sabnzbd"||service.id==="qbittorrent"))detailText=`${state.data.activeCount} active · ${formatSpeed(state.data.speed)}`;
     else if(state&&state.ok&&service.id==="crafty")detailText=state.data.servers.map(server=>`${server.name}: ${server.state}`).join(" · ")||"No Minecraft servers returned";
     const detail=detailText?`<small class="${state&&state.ok?"service-data":"service-error"}">${escapeHtml(detailText)}</small>`:"";
-    return `<article class="service-card"><div class="service-card-top"><span class="service-logo ${service.className}">${service.logo}</span><span><b>${service.name}</b><small>${escapeHtml(service.description)}</small></span><span class="service-card-state ${className==="warn"?"warn-state":""}"><i class="status-dot ${className}"></i>${status}</span></div><div class="service-card-url">${escapeHtml(state&&state.url||"Not configured")}</div>${detail}<div class="service-card-bottom"><span>${state&&state.latencyMs!==undefined?`${state.latencyMs} ms`:"Live status"}</span><button data-view="settings">Configure →</button></div></article>`;
+    const configure=isAdmin()?`<button data-view="settings">Configure →</button>`:"";
+    return `<article class="service-card"><div class="service-card-top"><span class="service-logo ${service.className}">${service.logo}</span><span><b>${service.name}</b><small>${escapeHtml(service.description)}</small></span><span class="service-card-state ${className==="warn"?"warn-state":""}"><i class="status-dot ${className}"></i>${status}</span></div><div class="service-card-url">${escapeHtml(state&&state.url||"Not configured")}</div>${detail}<div class="service-card-bottom"><span>${state&&state.latencyMs!==undefined?`${state.latencyMs} ms`:"Live status"}</span>${configure}</div></article>`;
   }).join("");
 }
 function formatSpeed(bytesPerSecond){
@@ -195,6 +222,177 @@ async function renderConnections(){
     document.getElementById("settings-message").textContent="Backend connection failed";
   }
 }
+let settingsTab="connections";
+function renderSettingsTab(tab=settingsTab){
+  if(!isAdmin()&&["connections","users"].includes(tab))tab="general";
+  settingsTab=tab;
+  document.querySelectorAll("[data-settings-tab]").forEach(button=>{
+    const active=button.dataset.settingsTab===tab;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-selected",String(active));
+  });
+  document.querySelectorAll("[data-settings-pane]").forEach(pane=>{
+    pane.hidden=pane.dataset.settingsPane!==tab;
+  });
+  if(tab==="connections")renderConnections();
+  if(tab==="users")renderUsers();
+}
+async function renderUsers(){
+  const list=document.getElementById("user-list");
+  list.innerHTML=`<div class="empty-state">Loading accounts…</div>`;
+  try{
+    const result=await apiRequest("/api/users");
+    list.innerHTML=result.users.map(user=>`<div class="user-entry" data-user-entry="${escapeHtml(user.id)}">
+      <label class="field"><span>USERNAME</span><input data-user-username value="${escapeHtml(user.username)}" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" required></label>
+      <label class="field"><span>DISPLAY NAME</span><input data-user-display-name value="${escapeHtml(user.displayName)}" maxlength="50" required></label>
+      <label class="field"><span>ROLE</span><select data-user-role ${user.id===currentUser.id?"disabled":""}><option value="admin" ${user.role==="admin"?"selected":""}>Admin</option><option value="moderator" ${user.role==="moderator"?"selected":""}>Moderator</option><option value="viewer" ${user.role==="viewer"?"selected":""}>Viewer</option></select></label>
+      <label class="field"><span>RESET PASSWORD</span><input data-user-password type="password" minlength="14" placeholder="Leave blank to keep current"></label>
+      <div class="user-entry-actions"><button class="small-action" data-user-save>Save</button><button class="small-action deny" data-user-delete ${user.id===currentUser.id?"disabled":""}>Delete</button></div>
+    </div>`).join("")||`<div class="empty-state">No accounts found.</div>`;
+  }catch(error){
+    list.innerHTML=`<div class="empty-state">Could not load accounts: ${escapeHtml(error.message)}</div>`;
+  }
+}
+async function saveUser(entry){
+  const username=entry.querySelector("[data-user-username]").value.trim();
+  const displayName=entry.querySelector("[data-user-display-name]").value.trim();
+  const role=entry.querySelector("[data-user-role]").value;
+  const password=entry.querySelector("[data-user-password]").value;
+  const payload={username,displayName,role};
+  if(password)payload.password=password;
+  try{
+    const result=await apiRequest(`/api/users/${entry.dataset.userEntry}`,{method:"PUT",body:JSON.stringify(payload)});
+    if(result.user.id===currentUser.id)setCurrentUser(result.user);
+    document.getElementById("user-manager-message").textContent=`Updated ${result.user.displayName}.`;
+    await renderUsers();
+  }catch(error){document.getElementById("user-manager-message").textContent=error.message;}
+}
+async function deleteUser(entry){
+  const username=entry.querySelector("[data-user-username]").value;
+  if(!window.confirm(`Delete the dashboard account "${username}"?`))return;
+  try{
+    await apiRequest(`/api/users/${entry.dataset.userEntry}`,{method:"DELETE",body:"{}"});
+    document.getElementById("user-manager-message").textContent=`Deleted ${username}.`;
+    await renderUsers();
+  }catch(error){document.getElementById("user-manager-message").textContent=error.message;}
+}
+let librarySearchResults=[];
+let selectedLibraryResult=null;
+let libraryAddOptionsReady=false;
+function libraryItemExists(result,serviceId){
+  return library.some(item=>item.source.toLowerCase()===serviceId&&
+    ((result.tmdbId&&item.tmdbId===result.tmdbId)||(result.tvdbId&&item.tvdbId===result.tvdbId)));
+}
+async function loadLibraryOptions(){
+  const serviceId=document.getElementById("library-add-service").value;
+  const message=document.getElementById("library-add-message");
+  const optionsBox=document.getElementById("library-add-options");
+  libraryAddOptionsReady=false;
+  document.getElementById("library-add-submit").disabled=true;
+  message.textContent="Loading folders and profiles…";
+  optionsBox.hidden=true;
+  try{
+    const options=await apiRequest(`/api/library/${serviceId}/options`);
+    const rootSelect=document.getElementById("library-root-folder");
+    const qualitySelect=document.getElementById("library-quality-profile");
+    const languageSelect=document.getElementById("library-language-profile");
+    rootSelect.innerHTML=options.rootFolders.map(item=>`<option value="${escapeHtml(item.path)}">${escapeHtml(item.path)}</option>`).join("");
+    qualitySelect.innerHTML=options.qualityProfiles.map(item=>`<option value="${item.id}">${escapeHtml(item.name)}</option>`).join("");
+    languageSelect.innerHTML=options.languageProfiles.map(item=>`<option value="${item.id}">${escapeHtml(item.name)}</option>`).join("");
+    document.getElementById("library-language-field").hidden=serviceId!=="sonarr";
+    optionsBox.hidden=false;
+    libraryAddOptionsReady=Boolean(options.rootFolders.length&&options.qualityProfiles.length&&
+      (serviceId!=="sonarr"||options.languageProfiles.length));
+    message.textContent=libraryAddOptionsReady
+      ?"Choose a title, folder, and profile."
+      :"Add a root folder and quality profile in the connected service first.";
+  }catch(error){message.textContent=error.message;}
+}
+function renderLibrarySearchResults(){
+  const serviceId=document.getElementById("library-add-service").value;
+  const container=document.getElementById("library-add-results");
+  container.innerHTML=librarySearchResults.map((item,index)=>{
+    const alreadyAdded=libraryItemExists(item,serviceId);
+    const hasServiceId=serviceId==="sonarr"?Boolean(item.tvdbId):Boolean(item.tmdbId);
+    const selected=selectedLibraryResult===item;
+    return `<button type="button" class="library-result${selected?" selected":""}" data-library-result="${index}" ${alreadyAdded||!hasServiceId?"disabled":""}><span><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.year||"Year unknown")}${alreadyAdded?" · Already in library":!hasServiceId?" · Missing service ID":""}</small></span><span>${selected?"Selected":alreadyAdded?"Added":"Choose"}</span>${item.overview?`<small class="library-result-overview">${escapeHtml(item.overview)}</small>`:""}</button>`;
+  }).join("")||"";
+}
+async function searchLibraryTitles(){
+  const serviceId=document.getElementById("library-add-service").value;
+  const term=document.getElementById("library-add-title").value.trim();
+  const message=document.getElementById("library-add-message");
+  selectedLibraryResult=null;
+  librarySearchResults=[];
+  renderLibrarySearchResults();
+  if(!term){message.textContent="Enter a title to search.";return;}
+  message.textContent="Searching the connected catalog…";
+  try{
+    const result=await apiRequest(`/api/library/${serviceId}/search?term=${encodeURIComponent(term)}`);
+    librarySearchResults=result.results;
+    renderLibrarySearchResults();
+    message.textContent=result.results.length?"Choose the correct match below.":"No matches found.";
+  }catch(error){message.textContent=error.message;}
+}
+async function addSelectedLibraryTitle(){
+  if(!selectedLibraryResult||!libraryAddOptionsReady)return;
+  const serviceId=document.getElementById("library-add-service").value;
+  const payload={
+    tmdbId:selectedLibraryResult.tmdbId,
+    tvdbId:selectedLibraryResult.tvdbId,
+    rootFolderPath:document.getElementById("library-root-folder").value,
+    qualityProfileId:Number(document.getElementById("library-quality-profile").value),
+    languageProfileId:Number(document.getElementById("library-language-profile").value)
+  };
+  const button=document.getElementById("library-add-submit");
+  button.disabled=true;
+  try{
+    const result=await apiRequest(`/api/library/${serviceId}`,{method:"POST",body:JSON.stringify(payload)});
+    document.getElementById("library-add-dialog").close();
+    toast(`Added ${result.title} to ${serviceId==="sonarr"?"Sonarr":"Radarr"}.`);
+    await refreshDashboard();
+  }catch(error){
+    document.getElementById("library-add-message").textContent=error.message;
+  }finally{button.disabled=!selectedLibraryResult||!libraryAddOptionsReady;}
+}
+async function deleteLibraryItem(button){
+  const serviceId=button.dataset.libraryDelete;
+  const item=library.find(media=>media.source.toLowerCase()===serviceId&&String(media.serviceItemId)===button.dataset.libraryId);
+  if(!item)return;
+  if(!window.confirm(`Remove "${item.title}" from ${serviceId==="sonarr"?"Sonarr":"Radarr"} and permanently delete its media files? This cannot be undone.`))return;
+  button.disabled=true;
+  try{
+    await apiRequest(`/api/library/${serviceId}/${item.serviceItemId}`,{method:"DELETE",body:JSON.stringify({deleteFiles:true})});
+    toast(`Removed ${item.title} and deleted its files.`);
+    await refreshDashboard();
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
+}
+async function updateRequestStatus(button){
+  const action=button.dataset.requestAction;
+  const requestId=button.dataset.requestId;
+  const item=requests.find(request=>request.id===requestId);
+  if(!item||!["approve","decline"].includes(action))return;
+  button.disabled=true;
+  try{
+    await apiRequest(`/api/requests/${requestId}/${action}`,{method:"POST",body:"{}"});
+    toast(`${item.title} ${action==="approve"?"approved":"declined"}.`);
+    await refreshDashboard();
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
+}
+async function deleteSeerrRequest(button){
+  const requestId=button.dataset.requestDelete;
+  const item=requests.find(request=>request.id===requestId);
+  if(!item||!window.confirm(`Remove "${item.title}" from Seerr? This will not remove it from Sonarr or Radarr.`))return;
+  button.disabled=true;
+  try{
+    await apiRequest(`/api/requests/${requestId}`,{method:"DELETE",body:JSON.stringify({confirm:true})});
+    toast(`Removed the Seerr request for ${item.title}.`);
+    await refreshDashboard();
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
+}
 function toast(message){const el=document.getElementById("toast");el.textContent=message;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),2600)}
 function escapeHtml(value){
   return String(value).replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char]));
@@ -234,17 +432,21 @@ function showAuth(mode,message=""){
   document.getElementById("app-shell").hidden=true;
   form.hidden=unavailable;
   confirmField.hidden=mode!=="setup";
+  const username=document.getElementById("auth-username");
+  username.disabled=unavailable;
+  username.autocomplete="username";
+  if(mode!=="unavailable"&&!username.value)username.value="admin";
   document.getElementById("auth-retry").hidden=!unavailable;
   document.getElementById("auth-eyebrow").textContent=unavailable?"BACKEND REQUIRED":"SECURE SERVER ACCESS";
-  document.getElementById("auth-title").textContent=unavailable?"Backend unavailable":mode==="setup"?"Create your admin password":"Sign in";
+  document.getElementById("auth-title").textContent=unavailable?"Backend unavailable":mode==="setup"?"Create your admin account":"Sign in";
   document.getElementById("auth-description").textContent=unavailable
     ?"Start the Arrcadia Docker service, then open its Tailscale address. Do not enter credentials on the static demo page."
-    :mode==="setup"?"First run only. Set a strong password to protect this Arrcadia instance."
+    :mode==="setup"?"First run only. Create the Admin username and a strong password for this Arrcadia instance."
     :"Sign in to manage your home server dashboard.";
   document.getElementById("auth-password-label").textContent=mode==="setup"?"ADMIN PASSWORD":"PASSWORD";
   document.getElementById("auth-password").autocomplete=mode==="setup"?"new-password":"current-password";
   document.getElementById("auth-password").minLength=mode==="setup"?14:1;
-  document.getElementById("auth-submit").textContent=mode==="setup"?"Create password":"Sign in";
+  document.getElementById("auth-submit").textContent=mode==="setup"?"Create Admin account":"Sign in";
   error.textContent=message;
   error.hidden=!message;
 }
@@ -254,6 +456,8 @@ async function bootstrap(){
     if(!response.ok)throw new Error("Backend health check failed.");
     const session=await response.json();
     if(session.authenticated){
+      if(!session.user)throw new Error("The server did not return the signed-in account.");
+      setCurrentUser(session.user);
       document.getElementById("auth-screen").hidden=true;
       document.getElementById("app-shell").hidden=false;
       await refreshDashboard(true);
@@ -313,12 +517,31 @@ function showView(name){
   document.querySelectorAll(".nav-item,.service-link").forEach(el=>el.classList.toggle("active",el.dataset.view===name));
   const title={overview:"Overview",requests:"Requests",library:"Library",downloads:"Downloads",services:"Services",settings:"Settings"}[name]||"Overview";
   document.getElementById("page-name").textContent=title;
-  if(name==="settings")renderConnections();
+  if(name==="settings")renderSettingsTab();
   window.scrollTo({top:0,behavior:"smooth"});
 }
 document.addEventListener("click",event=>{
   const viewButton=event.target.closest("[data-view]");
   if(viewButton){event.preventDefault();showView(viewButton.dataset.view);return}
+  const requestAction=event.target.closest("[data-request-action]");
+  if(requestAction){updateRequestStatus(requestAction);return}
+  const requestDelete=event.target.closest("[data-request-delete]");
+  if(requestDelete){deleteSeerrRequest(requestDelete);return}
+  const libraryDelete=event.target.closest("[data-library-delete]");
+  if(libraryDelete){deleteLibraryItem(libraryDelete);return}
+  const userSave=event.target.closest("[data-user-save]");
+  if(userSave){saveUser(userSave.closest("[data-user-entry]"));return}
+  const userDelete=event.target.closest("[data-user-delete]");
+  if(userDelete){deleteUser(userDelete.closest("[data-user-entry]"));return}
+  const libraryResult=event.target.closest("[data-library-result]");
+  if(libraryResult){
+    selectedLibraryResult=librarySearchResults[Number(libraryResult.dataset.libraryResult)]||null;
+    renderLibrarySearchResults();
+    document.getElementById("library-add-submit").disabled=!selectedLibraryResult||!libraryAddOptionsReady;
+    return;
+  }
+  const settingsTabButton=event.target.closest("[data-settings-tab]");
+  if(settingsTabButton){renderSettingsTab(settingsTabButton.dataset.settingsTab);return}
   const save=event.target.closest(".save-service");
   if(save){saveServiceConnection(save.dataset.service);return}
   const test=event.target.closest(".test-service");
@@ -327,11 +550,6 @@ document.addEventListener("click",event=>{
   if(clear){clearServiceConnection(clear.dataset.service);return}
 });
 document.querySelectorAll(".nav-item,.service-link").forEach(el=>el.addEventListener("click",()=>showView(el.dataset.view)));
-document.querySelectorAll(".filter-tab[data-filter]").forEach(button=>button.addEventListener("click",()=>{
-  activeFilter=button.dataset.filter;
-  document.querySelectorAll(".filter-tab[data-filter]").forEach(tab=>tab.classList.toggle("active",tab===button));
-  renderRequests();
-}));
 document.querySelectorAll(".filter-tab[data-library-filter]").forEach(button=>button.addEventListener("click",()=>{
   document.querySelectorAll(".filter-tab[data-library-filter]").forEach(tab=>tab.classList.toggle("active",tab===button));
   renderLibrary(button.dataset.libraryFilter,document.getElementById("library-search").value);
@@ -342,8 +560,36 @@ document.querySelectorAll("[data-download-filter]").forEach(button=>button.addEv
   renderDownloads();
 }));
 document.getElementById("library-search").addEventListener("input",event=>renderLibrary(libraryFilter,event.target.value));
+document.getElementById("user-create-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const username=document.getElementById("new-user-username").value.trim();
+  const displayName=document.getElementById("new-user-display-name").value.trim();
+  const role=document.getElementById("new-user-role").value;
+  const password=document.getElementById("new-user-password").value;
+  const message=document.getElementById("user-manager-message");
+  try{
+    await apiRequest("/api/users",{method:"POST",body:JSON.stringify({username,displayName,role,password})});
+    event.target.reset();
+    message.textContent=`Created the ${roleLabel(role)} account "${username}".`;
+    await renderUsers();
+  }catch(error){message.textContent=error.message;}
+});
+document.getElementById("account-password-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const currentPassword=document.getElementById("current-password").value;
+  const password=document.getElementById("new-password").value;
+  const confirmation=document.getElementById("confirm-new-password").value;
+  const message=document.getElementById("account-password-message");
+  if(password!==confirmation){message.textContent="The new passwords do not match.";return;}
+  try{
+    await apiRequest("/api/account/password",{method:"PUT",body:JSON.stringify({currentPassword,password})});
+    event.target.reset();
+    message.textContent="Password updated.";
+  }catch(error){message.textContent=error.message;}
+});
 document.getElementById("auth-form").addEventListener("submit",async event=>{
   event.preventDefault();
+  const username=document.getElementById("auth-username").value.trim();
   const password=document.getElementById("auth-password").value;
   const setup=!document.getElementById("auth-confirm-field").hidden;
   if(setup&&password!==document.getElementById("auth-confirm").value){
@@ -357,7 +603,7 @@ document.getElementById("auth-form").addEventListener("submit",async event=>{
       method:"POST",
       credentials:"same-origin",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({password})
+      body:JSON.stringify({username,password})
     });
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||"Sign-in failed.");
@@ -387,6 +633,32 @@ document.getElementById("global-search").addEventListener("input",event=>{
 document.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();document.getElementById("search-dialog").showModal();document.getElementById("global-search").focus()}});
 document.getElementById("manage-services").addEventListener("click",()=>showView("services"));
 document.getElementById("add-service").addEventListener("click",()=>{showView("settings");toast("Choose a service below to add its connection details.")});
+document.getElementById("add-library-item").addEventListener("click",()=>{
+  if(!canManageMedia())return;
+  selectedLibraryResult=null;
+  librarySearchResults=[];
+  libraryAddOptionsReady=false;
+  document.getElementById("library-add-title").value="";
+  document.getElementById("library-add-results").innerHTML="";
+  document.getElementById("library-add-submit").disabled=true;
+  document.getElementById("library-add-message").textContent="";
+  document.getElementById("library-add-dialog").showModal();
+  loadLibraryOptions();
+});
+document.getElementById("close-library-add").addEventListener("click",()=>document.getElementById("library-add-dialog").close());
+document.getElementById("library-add-service").addEventListener("change",()=>{
+  selectedLibraryResult=null;
+  librarySearchResults=[];
+  libraryAddOptionsReady=false;
+  document.getElementById("library-add-results").innerHTML="";
+  document.getElementById("library-add-submit").disabled=true;
+  loadLibraryOptions();
+});
+document.getElementById("library-add-search-button").addEventListener("click",searchLibraryTitles);
+document.getElementById("library-add-title").addEventListener("keydown",event=>{
+  if(event.key==="Enter"){event.preventDefault();searchLibraryTitles();}
+});
+document.getElementById("library-add-submit").addEventListener("click",addSelectedLibraryTitle);
 document.getElementById("today-label").textContent=new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"}).format(new Date()).toUpperCase();
 renderRequests();renderLibrary();renderDownloads();renderServices();
 bootstrap();

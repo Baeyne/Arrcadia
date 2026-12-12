@@ -1,7 +1,7 @@
 # Arrcadia
 
 A home media dashboard with an authenticated backend for encrypted service
-credentials and live, read-only data from Sonarr, Radarr, Seerr, SABnzbd,
+credentials and live data from Sonarr, Radarr, Seerr, SABnzbd,
 qBittorrent, and Crafty.
 
 ## TrueNAS SCALE 25.04.2.6 Custom App
@@ -64,9 +64,14 @@ grant UID 1000 read/write access to the `data` directory and read access to
    30090 to the internet. Use the Tailscale HTTPS URL rather than plain HTTP so
    the secure login cookie works. The container listens on 8787 internally;
    TrueNAS exposes it on host port 30090.
-5. On first visit, create an Arrcadia admin password of at least 14 characters.
-   Then open **Settings → Connections**, enter each service's URL and
-   credentials, save, and use **Test**.
+5. On first visit, create the Admin username and a password of at least 14
+   characters. Then open **Settings → Connections**, enter each service's URL
+   and credentials, save, and use **Test**. Admins can add dashboard accounts
+   in **Settings → Users & access**.
+
+Existing single-password installs are migrated on first sign-in: use the
+username `admin` and your existing password. No account data or service
+connections need to be reset.
 
 Service URLs must be reachable **from the Arrcadia container**. For services
 running in a different Docker network, use a reachable server/LAN address or
@@ -81,9 +86,16 @@ guide for the Custom App YAML screen and host-path storage configuration.
 
 ## Security model
 
-- The single admin password is stored as a salted scrypt hash. Login is
-  rate-limited; sessions use an HttpOnly, Secure, SameSite=Strict cookie and
-  expire after eight hours.
+- User passwords are stored as salted scrypt hashes. Login is rate-limited;
+  sessions use an HttpOnly, Secure, SameSite=Strict cookie and expire after
+  eight hours. Admins manage accounts and roles in **Settings → Users & access**.
+- Admins have full access, including service connections and requester names.
+  Moderators can approve or decline pending Seerr requests and add or remove
+  media in Sonarr/Radarr. Viewers have read-only dashboard access. Requester
+  identities are not sent to Moderator or Viewer sessions.
+- Removing a library item from Arrcadia also removes it from Sonarr/Radarr and
+  permanently deletes its media files. The dashboard requires an explicit
+  confirmation before sending that action.
 - Service credentials are encrypted with AES-256-GCM before being written to
   the app data directory. The encryption key is mounted from a separate
   read-only host file and is never returned to the browser.
@@ -109,5 +121,5 @@ availability from all six configured services. Data refreshes at sign-in, every
 minute while the page is open, or when you use **Refresh**. A failed service is
 reported separately so other connected services can still display their data.
 
-The dashboard integration is read-only. It does not yet approve Seerr requests,
-pause downloads, or perform library fix/delete actions.
+The dashboard does not control download clients or Crafty. Seerr request and
+Sonarr/Radarr library actions are available only to Admins and Moderators.

@@ -79,16 +79,29 @@ function parseCookies(header = "") {
 function sessionFor(request) {
   const token = parseCookies(request.headers.cookie).arrcadia_session;
   if (!token) return null;
-  const expiresAt = sessions.get(token);
-  if (!expiresAt || expiresAt <= Date.now()) {
+  const session = sessions.get(token);
+  if (!session || session.expiresAt <= Date.now()) {
     sessions.delete(token);
     return null;
   }
-  return token;
+  const user = readUsers().find((item) => item.id === session.userId);
+  if (!user) {
+    sessions.delete(token);
+    return null;
+  }
+  return { token, user: publicUser(user) };
 }
 
 function requireSession(request) {
-  if (!sessionFor(request)) throw new HttpError(401, "Please sign in again.");
+  const session = sessionFor(request);
+  if (!session) throw new HttpError(401, "Please sign in again.");
+  return session.user;
+}
+
+function requireRole(request, roles) {
+  const user = requireSession(request);
+  if (!roles.includes(user.role)) throw new HttpError(403, "You do not have permission to do that.");
+  return user;
 }
 
 function requireSameOrigin(request) {
@@ -125,6 +138,67 @@ function readAuth() {
     if (error.code === "ENOENT") return null;
     throw error;
   }
+}
+
+function readUsers() {
+  const stored = readAuth();
+  if (!stored) return [];
+  if (Array.isArray(stored.users)) return stored.users;
+  if (typeof stored.salt === "string" && typeof stored.hash === "string") {
+    return [{
+      id: "legacy-admin",
+      username: "admin",
+      displayName: "Admin",
+      role: "admin",
+      salt: stored.salt,
+      hash: stored.hash,
+      createdAt: ""
+    }];
+  }
+  throw new Error("Unable to read user accounts.");
+}
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    createdAt: user.createdAt || ""
+  };
+}
+
+function writeUsers(users) {
+  const temporary = `${authFile}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify({ version: 2, users }), { mode: 0o600, flag: "wx" });
+  fs.renameSync(temporary, authFile);
+  fs.chmodSync(authFile, 0o600);
+}
+
+function validateUsername(value) {
+  if (typeof value !== "string" || !/^[a-zA-Z0-9._-]{3,32}$/.test(value)) {
+    throw new HttpError(400, "Usernames must be 3–32 letters, numbers, dots, underscores, or hyphens.");
+  }
+  return value.toLowerCase();
+}
+
+function validateRole(value) {
+  if (typeof value !== "string" || !["admin", "moderator", "viewer"].includes(value)) {
+    throw new HttpError(400, "Choose Admin, Moderator, or Viewer.");
+  }
+  return value;
+}
+
+function validatePassword(value) {
+  if (typeof value !== "string" || value.length < 14 || value.length > 1024) {
+    throw new HttpError(400, "Choose a password with at least 14 characters.");
+  }
+}
+
+async function passwordRecord(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = await scrypt(password, salt, 64);
+  return { salt: salt.toString("hex"), hash: hash.toString("hex") };
 }
 
 function readConnections() {
@@ -303,6 +377,126 @@ async function serviceJson(id, entry, pathname, options) {
   catch { throw new HttpError(502, `${serviceInfo[id].name} returned an invalid response.`); }
 }
 
+async function libraryOptions(serviceId, entry) {
+  const resource = serviceId === "sonarr" ? "series" : "movie";
+  const requests = [
+    serviceJson(serviceId, entry, "api/v3/rootfolder"),
+    serviceJson(serviceId, entry, "api/v3/qualityprofile")
+  ];
+  if (serviceId === "sonarr") requests.push(serviceJson(serviceId, entry, "api/v3/languageprofile"));
+  const [folders, profiles, languages = []] = await Promise.all(requests);
+  return {
+    resource,
+    rootFolders: listFrom(folders).map((item) => ({ path: String(item.path || "") })).filter((item) => item.path),
+    qualityProfiles: listFrom(profiles).map((item) => ({ id: Number(item.id), name: String(item.name || "") }))
+      .filter((item) => Number.isSafeInteger(item.id) && item.id > 0),
+    languageProfiles: listFrom(languages).map((item) => ({ id: Number(item.id), name: String(item.name || "") }))
+      .filter((item) => Number.isSafeInteger(item.id) && item.id > 0)
+  };
+}
+
+function libraryCandidate(item, serviceId) {
+  return {
+    title: String(item.title || ""),
+    year: Number(item.year) || null,
+    tmdbId: Number(item.tmdbId) || null,
+    tvdbId: Number(item.tvdbId) || null,
+    titleSlug: String(item.titleSlug || ""),
+    seriesType: String(item.seriesType || "standard"),
+    seasons: Array.isArray(item.seasons)
+      ? item.seasons.map((season) => ({
+        seasonNumber: Number(season.seasonNumber),
+        monitored: Number(season.seasonNumber) > 0
+      })).filter((season) => Number.isSafeInteger(season.seasonNumber) && season.seasonNumber >= 0)
+      : [],
+    overview: String(item.overview || ""),
+    source: serviceId
+  };
+}
+
+async function searchLibrary(serviceId, entry, term) {
+  if (typeof term !== "string" || !term.trim() || term.trim().length > 120) {
+    throw new HttpError(400, "Enter a title to search for (up to 120 characters).");
+  }
+  const resource = serviceId === "sonarr" ? "series" : "movie";
+  const result = await serviceJson(serviceId, entry, `api/v3/${resource}/lookup?term=${encodeURIComponent(term.trim())}`);
+  return listFrom(result).map((item) => libraryCandidate(item, serviceId)).filter((item) => item.title);
+}
+
+async function addLibraryItem(serviceId, entry, body) {
+  const isSeries = serviceId === "sonarr";
+  const mediaIdName = isSeries ? "tvdbId" : "tmdbId";
+  const mediaId = Number(body[mediaIdName]);
+  const qualityProfileId = Number(body.qualityProfileId);
+  const languageProfileId = Number(body.languageProfileId);
+  if (!Number.isSafeInteger(mediaId) || mediaId <= 0 ||
+      !Number.isSafeInteger(qualityProfileId) || qualityProfileId <= 0) {
+    throw new HttpError(400, "Choose a title and quality profile.");
+  }
+  const options = await libraryOptions(serviceId, entry);
+  if (!options.rootFolders.some((folder) => folder.path === body.rootFolderPath)) {
+    throw new HttpError(400, "Choose a valid root folder.");
+  }
+  if (!options.qualityProfiles.some((profile) => profile.id === qualityProfileId)) {
+    throw new HttpError(400, "Choose a valid quality profile.");
+  }
+  if (isSeries && !options.languageProfiles.some((profile) => profile.id === languageProfileId)) {
+    throw new HttpError(400, "Choose a valid language profile.");
+  }
+
+  const lookup = isSeries ? `tvdb:${mediaId}` : `tmdb:${mediaId}`;
+  const candidates = await searchLibrary(serviceId, entry, lookup);
+  const candidate = candidates.find((item) => item[mediaIdName] === mediaId);
+  if (!candidate) throw new HttpError(404, "That title could not be found in the service catalog.");
+
+  const payload = isSeries
+    ? {
+      title: candidate.title,
+      titleSlug: candidate.titleSlug,
+      ...(candidate.year ? { year: candidate.year } : {}),
+      tvdbId: candidate.tvdbId,
+      ...(candidate.tmdbId ? { tmdbId: candidate.tmdbId } : {}),
+      seriesType: candidate.seriesType,
+      qualityProfileId,
+      languageProfileId,
+      rootFolderPath: body.rootFolderPath,
+      seasonFolder: true,
+      monitored: true,
+      seasons: candidate.seasons,
+      addOptions: { monitor: "all", searchForMissingEpisodes: true }
+    }
+    : {
+      title: candidate.title,
+      titleSlug: candidate.titleSlug,
+      ...(candidate.year ? { year: candidate.year } : {}),
+      tmdbId: candidate.tmdbId,
+      qualityProfileId,
+      rootFolderPath: body.rootFolderPath,
+      monitored: true,
+      minimumAvailability: "released",
+      addOptions: { searchForMovie: true }
+    };
+  const resource = isSeries ? "series" : "movie";
+  await serviceResponse(serviceId, entry, `api/v3/${resource}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  return { ok: true, title: candidate.title };
+}
+
+async function removeLibraryItem(serviceId, entry, mediaId) {
+  if (!Number.isSafeInteger(Number(mediaId)) || Number(mediaId) <= 0) {
+    throw new HttpError(400, "Invalid library item ID.");
+  }
+  const resource = serviceId === "sonarr" ? "series" : "movie";
+  const exclusion = serviceId === "sonarr" ? "addImportListExclusion" : "addImportExclusion";
+  await serviceResponse(serviceId, entry, `api/v3/${resource}/${mediaId}?deleteFiles=true&${exclusion}=false`, {
+    method: "DELETE"
+  });
+  return { ok: true };
+}
+
 async function qbittorrentCookie(entry) {
   const response = await serviceResponse("qbittorrent", entry, "api/v2/auth/login", {
     method: "POST",
@@ -351,10 +545,12 @@ function mediaLibraryEntry(item, kind, source) {
     : item.runtime ? `${item.runtime} min · ${item.hasFile ? "Downloaded" : "Missing"}` : item.hasFile ? "Downloaded" : "Missing";
   return {
     id: `${source}-${item.id}`,
+    serviceItemId: Number(item.id),
     title: String(item.title || "Untitled"),
     kind,
     year: String(item.year || ""),
     tmdbId: Number(item.tmdbId) || null,
+    tvdbId: Number(item.tvdbId) || null,
     posterUrl: libraryPosterUrl(item, source),
     overview: String(item.overview || ""),
     aliases: Array.isArray(item.alternateTitles)
@@ -758,8 +954,23 @@ async function loadDashboard() {
         (byId.sabnzbd.data && byId.sabnzbd.data.speed || 0),
       completedDownloads: (byId.sabnzbd.data && byId.sabnzbd.data.completedCount || 0) +
         (byId.qbittorrent.data && byId.qbittorrent.data.downloads.filter((item) => item.progress === 100).length || 0),
-      requestCount: requests.filter((item) => item.status === "pending").length
+      requestCount: requests.length
     }
+  };
+}
+
+function dashboardForUser(dashboard, user) {
+  if (user.role === "admin") return dashboard;
+  const withoutRequester = (request) => {
+    const { requester, ...publicRequest } = request;
+    return publicRequest;
+  };
+  return {
+    ...dashboard,
+    requests: dashboard.requests.map(withoutRequester),
+    services: dashboard.services.map((service) => service.id === "seerr" && service.data
+      ? { ...service, data: { ...service.data, requests: service.data.requests.map(withoutRequester) } }
+      : service)
   };
 }
 
@@ -816,28 +1027,42 @@ async function handleApi(request, response, url) {
   if (pathname === "/api/health" && request.method === "GET") return sendJson(response, 200, { ok: true });
 
   if (pathname === "/api/session" && request.method === "GET") {
-    return sendJson(response, 200, { setupRequired: !readAuth(), authenticated: Boolean(sessionFor(request)) });
+    const session = sessionFor(request);
+    return sendJson(response, 200, {
+      setupRequired: readUsers().length === 0,
+      authenticated: Boolean(session),
+      user: session && session.user
+    });
   }
 
   if (pathname === "/api/setup" && request.method === "POST") {
     requireSameOrigin(request);
-    if (readAuth()) throw new HttpError(409, "Initial setup is already complete.");
+    if (readUsers().length) throw new HttpError(409, "Initial setup is already complete.");
     const body = await readJson(request);
-    if (typeof body.password !== "string" || body.password.length < 14 || body.password.length > 1024) {
-      throw new HttpError(400, "Choose a password with at least 14 characters.");
-    }
+    const username = validateUsername(body.username);
+    validatePassword(body.password);
     let lock;
     try { lock = fs.openSync(lockFile, "wx", 0o600); }
     catch { throw new HttpError(409, "Initial setup is already in progress or complete."); }
     try {
-      if (readAuth()) throw new HttpError(409, "Initial setup is already complete.");
-      const salt = crypto.randomBytes(16);
-      const hash = await scrypt(body.password, salt, 64);
-      fs.writeFileSync(authFile, JSON.stringify({ salt: salt.toString("hex"), hash: hash.toString("hex") }), { mode: 0o600, flag: "wx" });
+      if (readUsers().length) throw new HttpError(409, "Initial setup is already complete.");
+      const displayName = typeof body.displayName === "string" && body.displayName.trim()
+        ? body.displayName.trim()
+        : username;
+      if (displayName.length > 50) throw new HttpError(400, "Display names must be 50 characters or fewer.");
+      const user = {
+        id: crypto.randomUUID(),
+        username,
+        displayName,
+        role: "admin",
+        ...(await passwordRecord(body.password)),
+        createdAt: new Date().toISOString()
+      };
+      writeUsers([user]);
       sessions.clear();
       const token = crypto.randomBytes(32).toString("base64url");
-      sessions.set(token, Date.now() + sessionLifetimeMs);
-      return sendJson(response, 201, { ok: true }, { "Set-Cookie": makeSessionCookie(token, sessionLifetimeMs / 1000) });
+      sessions.set(token, { userId: user.id, expiresAt: Date.now() + sessionLifetimeMs });
+      return sendJson(response, 201, { ok: true, user: publicUser(user) }, { "Set-Cookie": makeSessionCookie(token, sessionLifetimeMs / 1000) });
     } finally {
       fs.closeSync(lock);
       try { fs.unlinkSync(lockFile); } catch {}
@@ -850,36 +1075,230 @@ async function handleApi(request, response, url) {
     const attempts = getLoginAttemptState(ip);
     if (attempts.count >= 10) throw new HttpError(429, "Too many sign-in attempts. Try again later.");
     const body = await readJson(request);
-    const auth = readAuth();
-    if (!auth) throw new HttpError(409, "Complete initial setup first.");
-    const valid = typeof body.password === "string" && await verifyPassword(body.password, auth);
+    const username = validateUsername(body.username);
+    const users = readUsers();
+    if (!users.length) throw new HttpError(409, "Complete initial setup first.");
+    const account = users.find((item) => item.username.toLowerCase() === username);
+    const password = typeof body.password === "string" ? body.password : "";
+    let valid = false;
+    if (account) valid = await verifyPassword(password, account);
+    else await scrypt(password, Buffer.alloc(16), 64);
     if (!valid) {
       attempts.count += 1;
       loginAttempts.set(ip, attempts);
-      throw new HttpError(401, "Incorrect password.");
+      throw new HttpError(401, "Incorrect username or password.");
     }
     loginAttempts.delete(ip);
+    const stored = readAuth();
+    if (!Array.isArray(stored.users)) writeUsers(users);
     const token = crypto.randomBytes(32).toString("base64url");
-    sessions.set(token, Date.now() + sessionLifetimeMs);
-    return sendJson(response, 200, { ok: true }, { "Set-Cookie": makeSessionCookie(token, sessionLifetimeMs / 1000) });
+    sessions.set(token, { userId: account.id, expiresAt: Date.now() + sessionLifetimeMs });
+    return sendJson(response, 200, { ok: true, user: publicUser(account) }, { "Set-Cookie": makeSessionCookie(token, sessionLifetimeMs / 1000) });
   }
 
   if (pathname === "/api/logout" && request.method === "POST") {
     requireSameOrigin(request);
-    const token = sessionFor(request);
-    if (token) sessions.delete(token);
+    const session = sessionFor(request);
+    if (session) sessions.delete(session.token);
     return sendJson(response, 200, { ok: true }, { "Set-Cookie": makeSessionCookie("", 0) });
   }
 
   if (!pathname.startsWith("/api/")) throw new HttpError(404, "Not found.");
-  requireSession(request);
+  const user = requireSession(request);
+
+  if (pathname === "/api/users" && request.method === "GET") {
+    requireRole(request, ["admin"]);
+    return sendJson(response, 200, { users: readUsers().map(publicUser) });
+  }
+
+  if (pathname === "/api/users" && request.method === "POST") {
+    requireRole(request, ["admin"]);
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    const username = validateUsername(body.username);
+    validatePassword(body.password);
+    const users = readUsers();
+    if (users.some((item) => item.username.toLowerCase() === username)) {
+      throw new HttpError(409, "That username is already in use.");
+    }
+    const displayName = typeof body.displayName === "string" && body.displayName.trim()
+      ? body.displayName.trim()
+      : username;
+    if (displayName.length > 50) throw new HttpError(400, "Display names must be 50 characters or fewer.");
+    const newUser = {
+      id: crypto.randomUUID(),
+      username,
+      displayName,
+      role: validateRole(body.role),
+      ...(await passwordRecord(body.password)),
+      createdAt: new Date().toISOString()
+    };
+    users.push(newUser);
+    writeUsers(users);
+    return sendJson(response, 201, { user: publicUser(newUser) });
+  }
+
+  const userRoute = pathname.match(/^\/api\/users\/([a-z0-9-]+)$/i);
+  if (userRoute && request.method === "PUT") {
+    requireRole(request, ["admin"]);
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    const users = readUsers();
+    const index = users.findIndex((item) => item.id === userRoute[1]);
+    if (index < 0) throw new HttpError(404, "User not found.");
+    const existing = users[index];
+    const username = body.username === undefined ? existing.username : validateUsername(body.username);
+    if (users.some((item, itemIndex) => itemIndex !== index && item.username.toLowerCase() === username)) {
+      throw new HttpError(409, "That username is already in use.");
+    }
+    if (body.displayName !== undefined && typeof body.displayName !== "string") {
+      throw new HttpError(400, "Display names must be text.");
+    }
+    const displayName = body.displayName === undefined ? existing.displayName : body.displayName.trim();
+    if (!displayName || displayName.length > 50) throw new HttpError(400, "Display names must be 1–50 characters.");
+    const role = body.role === undefined ? existing.role : validateRole(body.role);
+    const updated = { ...existing, username, displayName, role };
+    const passwordChanged = body.password !== undefined && body.password !== "";
+    if (passwordChanged) {
+      validatePassword(body.password);
+      Object.assign(updated, await passwordRecord(body.password));
+    }
+    if (existing.id === user.id && role !== "admin") {
+      throw new HttpError(409, "You cannot change your own Admin role.");
+    }
+    if (existing.role === "admin" && role !== "admin" &&
+        users.filter((item) => item.role === "admin").length === 1) {
+      throw new HttpError(409, "The last Admin account cannot be demoted.");
+    }
+    users[index] = updated;
+    writeUsers(users);
+    if (passwordChanged) {
+      const currentToken = sessionFor(request).token;
+      for (const [token, session] of sessions) {
+        if (session.userId === updated.id && token !== currentToken) sessions.delete(token);
+      }
+    }
+    return sendJson(response, 200, { user: publicUser(updated) });
+  }
+
+  if (userRoute && request.method === "DELETE") {
+    requireRole(request, ["admin"]);
+    requireSameOrigin(request);
+    const users = readUsers();
+    const index = users.findIndex((item) => item.id === userRoute[1]);
+    if (index < 0) throw new HttpError(404, "User not found.");
+    if (users[index].id === user.id) throw new HttpError(409, "You cannot delete your own account.");
+    if (users[index].role === "admin" && users.filter((item) => item.role === "admin").length === 1) {
+      throw new HttpError(409, "The last Admin account cannot be deleted.");
+    }
+    users.splice(index, 1);
+    writeUsers(users);
+    for (const [token, session] of sessions) {
+      if (session.userId === userRoute[1]) sessions.delete(token);
+    }
+    return sendJson(response, 200, { ok: true });
+  }
 
   if (pathname === "/api/services" && request.method === "GET") {
+    requireRole(request, ["admin"]);
     return sendJson(response, 200, { services: publicConnections(readConnections()) });
   }
 
   if (pathname === "/api/dashboard" && request.method === "GET") {
-    return sendJson(response, 200, await loadDashboard());
+    return sendJson(response, 200, dashboardForUser(await loadDashboard(), user));
+  }
+
+  if (pathname === "/api/account/password" && request.method === "PUT") {
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    validatePassword(body.password);
+    const users = readUsers();
+    const index = users.findIndex((item) => item.id === user.id);
+    if (index < 0 || typeof body.currentPassword !== "string" ||
+        !await verifyPassword(body.currentPassword, users[index])) {
+      throw new HttpError(401, "Current password is incorrect.");
+    }
+    Object.assign(users[index], await passwordRecord(body.password));
+    writeUsers(users);
+    const currentToken = sessionFor(request).token;
+    for (const [token, session] of sessions) {
+      if (session.userId === user.id && token !== currentToken) sessions.delete(token);
+    }
+    return sendJson(response, 200, { ok: true });
+  }
+
+  const requestActionRoute = pathname.match(/^\/api\/requests\/(\d+)\/(approve|decline)$/);
+  if (requestActionRoute && request.method === "POST") {
+    requireRole(request, ["admin", "moderator"]);
+    requireSameOrigin(request);
+    if (!Number.isSafeInteger(Number(requestActionRoute[1])) || Number(requestActionRoute[1]) <= 0) {
+      throw new HttpError(400, "Invalid Seerr request ID.");
+    }
+    const connections = readConnections();
+    const entry = connections.seerr;
+    if (!entry || !entry.url || !entry.credentials || !entry.credentials.secret) {
+      throw new HttpError(404, "Seerr is not configured.");
+    }
+    await serviceResponse("seerr", entry, `api/v1/request/${requestActionRoute[1]}/${requestActionRoute[2]}`, {
+      method: "POST"
+    });
+    return sendJson(response, 200, { ok: true });
+  }
+
+  const requestDeleteRoute = pathname.match(/^\/api\/requests\/(\d+)$/);
+  if (requestDeleteRoute && request.method === "DELETE") {
+    requireRole(request, ["admin", "moderator"]);
+    requireSameOrigin(request);
+    if (!Number.isSafeInteger(Number(requestDeleteRoute[1])) || Number(requestDeleteRoute[1]) <= 0) {
+      throw new HttpError(400, "Invalid Seerr request ID.");
+    }
+    const body = await readJson(request);
+    if (body.confirm !== true) throw new HttpError(400, "Confirm that the Seerr request should be removed.");
+    const entry = readConnections().seerr;
+    if (!entry || !entry.url || !entry.credentials || !entry.credentials.secret) {
+      throw new HttpError(404, "Seerr is not configured.");
+    }
+    await serviceResponse("seerr", entry, `api/v1/request/${requestDeleteRoute[1]}`, { method: "DELETE" });
+    return sendJson(response, 200, { ok: true });
+  }
+
+  const libraryOptionsRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/options$/);
+  if (libraryOptionsRoute && request.method === "GET") {
+    requireRole(request, ["admin", "moderator"]);
+    const entry = readConnections()[libraryOptionsRoute[1]];
+    if (!entry) throw new HttpError(404, `${serviceInfo[libraryOptionsRoute[1]].name} is not configured.`);
+    return sendJson(response, 200, await libraryOptions(libraryOptionsRoute[1], entry));
+  }
+
+  const librarySearchRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/search$/);
+  if (librarySearchRoute && request.method === "GET") {
+    requireRole(request, ["admin", "moderator"]);
+    const entry = readConnections()[librarySearchRoute[1]];
+    if (!entry) throw new HttpError(404, `${serviceInfo[librarySearchRoute[1]].name} is not configured.`);
+    return sendJson(response, 200, { results: await searchLibrary(librarySearchRoute[1], entry, url.searchParams.get("term")) });
+  }
+
+  const libraryAddRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)$/);
+  if (libraryAddRoute && request.method === "POST") {
+    requireRole(request, ["admin", "moderator"]);
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    const serviceId = libraryAddRoute[1];
+    const entry = readConnections()[serviceId];
+    if (!entry) throw new HttpError(404, `${serviceInfo[serviceId].name} is not configured.`);
+    return sendJson(response, 201, await addLibraryItem(serviceId, entry, body));
+  }
+
+  const libraryDeleteRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/(\d+)$/);
+  if (libraryDeleteRoute && request.method === "DELETE") {
+    requireRole(request, ["admin", "moderator"]);
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    if (body.deleteFiles !== true) throw new HttpError(400, "Confirm that the media files should be deleted.");
+    const serviceId = libraryDeleteRoute[1];
+    const entry = readConnections()[serviceId];
+    if (!entry) throw new HttpError(404, `${serviceInfo[serviceId].name} is not configured.`);
+    return sendJson(response, 200, await removeLibraryItem(serviceId, entry, libraryDeleteRoute[2]));
   }
 
   const tmdbPosterRoute = pathname.match(/^\/api\/tmdb-poster(\/[a-z0-9._/-]+)$/i);
@@ -904,6 +1323,7 @@ async function handleApi(request, response, url) {
   if (serviceRoute) {
     const [, id, action] = serviceRoute;
     if (!serviceInfo[id]) throw new HttpError(404, "Unknown service.");
+    requireRole(request, ["admin"]);
     if (request.method === "PUT" && !action) {
       requireSameOrigin(request);
       const body = await readJson(request);
@@ -984,4 +1404,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections };
+module.exports = { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections, server };

@@ -19,11 +19,12 @@
         <p class="welcome-copy" id="auth-description">Sign in to manage your home server dashboard.</p>
         <div class="auth-error" id="auth-error" role="alert" hidden></div>
         <form id="auth-form">
+          <label class="field auth-field" for="auth-username"><span>USERNAME</span><input id="auth-username" type="text" autocomplete="username" minlength="3" maxlength="32" required></label>
           <label class="field auth-field" for="auth-password"><span id="auth-password-label">PASSWORD</span><input id="auth-password" type="password" autocomplete="current-password" required></label>
           <label class="field auth-field" id="auth-confirm-field" for="auth-confirm" hidden><span>CONFIRM PASSWORD</span><input id="auth-confirm" type="password" autocomplete="new-password"></label>
           <button class="button button-primary auth-submit" id="auth-submit" type="submit">Sign in</button>
         </form>
-        <p class="auth-footnote">The dashboard is protected by a server-side password. Service credentials are encrypted on the server and never sent back to this browser.</p>
+        <p class="auth-footnote">Accounts are protected by server-side password hashes. Service credentials are encrypted on the server and never sent back to this browser.</p>
         <button class="text-button auth-retry" id="auth-retry" type="button" hidden>Retry backend connection</button>
       </div>
     </section>
@@ -46,7 +47,7 @@
         <div class="sidebar-bottom">
           <div class="storage-card"><div class="storage-top"><span>STORAGE</span><span>Not connected</span></div><div class="storage-bottom"><span>Storage metrics aren’t provided by the configured services.</span></div></div>
           <button class="nav-item settings-link" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
-          <div class="profile"><div class="avatar">A</div><div><b>Admin</b><small>Server owner</small></div><button class="more-button" aria-label="Account options">···</button></div>
+          <div class="profile"><div class="avatar" id="profile-avatar">A</div><div><b id="profile-name">Admin</b><small id="profile-role">Administrator</small></div></div>
         </div>
       </aside>
 
@@ -95,13 +96,13 @@
 
           <section class="view" id="view-requests">
             <div class="page-title-row"><div><div class="eyebrow">SEERR INBOX</div><h1>Requests</h1><p class="welcome-copy">Requests from your Seerr server.</p></div><span class="demo-note" id="requests-status-note">Loading requests…</span></div>
-            <div class="filter-row"><div class="filter-tabs"><button class="filter-tab active" data-filter="pending">Pending <span id="pending-request-count">0</span></button><button class="filter-tab" data-filter="approved">Approved</button><button class="filter-tab" data-filter="all">All requests</button></div><button class="button button-secondary" data-refresh-dashboard>↻ Refresh</button></div>
+            <div class="filter-row"><div class="request-counts"><b>All requests</b></div><button class="button button-secondary" data-refresh-dashboard>↻ Refresh</button></div>
             <div class="panel full-panel"><div class="request-list full-request-list" id="full-request-list"></div></div>
           </section>
 
           <section class="view" id="view-library">
-            <div class="page-title-row"><div><div class="eyebrow">YOUR COLLECTION</div><h1>Library</h1><p class="welcome-copy">Manage your movies and series across Sonarr and Radarr.</p></div><div class="library-search"><span>⌕</span><input id="library-search" placeholder="Search your library..." aria-label="Search library"></div></div>
-            <div class="filter-row"><div class="filter-tabs"><button class="filter-tab active" data-library-filter="all">Everything</button><button class="filter-tab" data-library-filter="series">Series</button><button class="filter-tab" data-library-filter="movies">Movies</button></div><span class="demo-note" id="library-status-note">Loading library…</span></div>
+            <div class="page-title-row"><div><div class="eyebrow">YOUR COLLECTION</div><h1>Library</h1><p class="welcome-copy">Manage your movies and series across Sonarr and Radarr.</p></div><div class="library-title-actions"><div class="library-search"><span>⌕</span><input id="library-search" placeholder="Search your library..." aria-label="Search library"></div><button class="button button-primary" id="add-library-item" hidden>＋ Add to library</button></div></div>
+            <div class="filter-row"><div class="library-filter-group"><div class="filter-tabs"><button class="filter-tab active" data-library-filter="all">Everything <span id="library-all-count">0</span></button><button class="filter-tab" data-library-filter="series">Series</button><button class="filter-tab" data-library-filter="movies">Movies</button></div><div class="library-count-breakdown" id="library-count-breakdown"><span id="library-series-count">0 Series</span><span id="library-movie-count">0 Movies</span></div></div><span class="demo-note" id="library-status-note">Loading library…</span></div>
             <div class="library-grid" id="library-grid"></div>
           </section>
 
@@ -112,21 +113,73 @@
           </section>
 
           <section class="view" id="view-services">
-            <div class="page-title-row"><div><div class="eyebrow">CONNECTED APPS</div><h1>Services</h1><p class="welcome-copy">Monitor the tools that keep your server running.</p></div><button class="button button-primary" id="add-service">＋ Add a service</button></div>
+            <div class="page-title-row"><div><div class="eyebrow">CONNECTED APPS</div><h1>Services</h1><p class="welcome-copy">Monitor the tools that keep your server running.</p></div><button class="button button-primary admin-only" id="add-service">＋ Add a service</button></div>
             <div class="service-card-grid" id="service-card-grid"></div>
-            <div class="notice-card"><span class="notice-icon">i</span><span><b>Live, read-only service data</b><small>Dashboard data is fetched from configured services. Service controls are not yet available.</small></span><button class="text-button" data-view="settings">Open settings →</button></div>
+            <div class="notice-card"><span class="notice-icon">i</span><span><b>Live service data</b><small>Services are monitored here; connection settings are managed by an Admin.</small></span><button class="text-button admin-only" data-view="settings">Open connections →</button></div>
           </section>
 
           <section class="view" id="view-settings">
-            <div class="page-title-row"><div><div class="eyebrow">PREFERENCES</div><h1>Settings</h1><p class="welcome-copy">Connect your services to bring Arrcadia to life.</p></div></div>
-            <div class="settings-layout"><div class="settings-nav"><button class="settings-tab active">Connections</button><button class="settings-tab">General</button><button class="settings-tab">About</button></div>
-              <div class="settings-content"><div class="settings-section-head"><div><h2>Service connections</h2><p>Credentials are encrypted and stored by the Arrcadia backend. Use the service's internal URL reachable from the Docker container.</p></div><span class="demo-badge"><span></span> SERVER-ENCRYPTED</span></div><div class="security-note"><span>◇</span><span><b>Credentials stay on your server</b><small>API keys and passwords are encrypted at rest. Back up the private master-key file together with the app data; without it, saved credentials cannot be recovered.</small></span></div><div id="connection-form"></div><div class="settings-actions"><span id="settings-message">Loading service connections…</span></div></div>
+            <div class="page-title-row"><div><div class="eyebrow">PREFERENCES</div><h1>Settings</h1><p class="welcome-copy">Manage connected services, accounts, and your dashboard.</p></div></div>
+            <div class="settings-layout"><div class="settings-nav" role="tablist" aria-label="Settings">
+              <button class="settings-tab active admin-only" data-settings-tab="connections" role="tab">Connections</button>
+              <button class="settings-tab" data-settings-tab="general" role="tab">General</button>
+              <button class="settings-tab admin-only" data-settings-tab="users" role="tab">Users &amp; access</button>
+              <button class="settings-tab" data-settings-tab="about" role="tab">About</button>
+            </div>
+              <div class="settings-content">
+                <section class="settings-pane" data-settings-pane="connections">
+                  <div class="settings-section-head"><div><h2>Service connections</h2><p>Credentials are encrypted and stored by the Arrcadia backend. Use the service's internal URL reachable from the Docker container.</p></div><span class="demo-badge"><span></span> SERVER-ENCRYPTED</span></div>
+                  <div class="security-note"><span>◇</span><span><b>Credentials stay on your server</b><small>API keys and passwords are encrypted at rest. Back up the private master-key file together with the app data; without it, saved credentials cannot be recovered.</small></span></div>
+                  <div id="connection-form"></div><div class="settings-actions"><span id="settings-message">Loading service connections…</span></div>
+                </section>
+                <section class="settings-pane" data-settings-pane="general" hidden>
+                  <div class="settings-section-head"><div><h2>Your account</h2><p>Update your dashboard sign-in password.</p></div></div>
+                  <div class="account-summary"><span class="avatar" id="account-avatar">A</span><span><b id="account-name">Admin</b><small id="account-role">Administrator</small></span></div>
+                  <form id="account-password-form" class="account-password-form">
+                    <label class="field"><span>CURRENT PASSWORD</span><input id="current-password" type="password" autocomplete="current-password" required></label>
+                    <label class="field"><span>NEW PASSWORD</span><input id="new-password" type="password" autocomplete="new-password" minlength="14" required></label>
+                    <label class="field"><span>CONFIRM NEW PASSWORD</span><input id="confirm-new-password" type="password" autocomplete="new-password" minlength="14" required></label>
+                    <button class="button button-secondary" type="submit">Change password</button><span id="account-password-message" role="status"></span>
+                  </form>
+                </section>
+                <section class="settings-pane" data-settings-pane="users" hidden>
+                  <div class="settings-section-head"><div><h2>Users &amp; access</h2><p>Create dashboard accounts and choose what each person can do.</p></div></div>
+                  <div class="role-summary"><span><b>Admin</b>Full access, including accounts and service connections.</span><span><b>Moderator</b>Manage requests and add/remove library media.</span><span><b>Viewer</b>Read-only dashboard access; requester identities are hidden.</span></div>
+                  <form id="user-create-form" class="user-create-form">
+                    <label class="field"><span>USERNAME</span><input id="new-user-username" autocomplete="off" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" required></label>
+                    <label class="field"><span>DISPLAY NAME</span><input id="new-user-display-name" autocomplete="off" maxlength="50" placeholder="Optional"></label>
+                    <label class="field"><span>ROLE</span><select id="new-user-role"><option value="moderator">Moderator</option><option value="viewer">Viewer</option><option value="admin">Admin</option></select></label>
+                    <label class="field"><span>TEMPORARY PASSWORD</span><input id="new-user-password" type="password" autocomplete="new-password" minlength="14" required></label>
+                    <button class="button button-primary" type="submit">＋ Create account</button>
+                  </form>
+                  <div id="user-list" class="user-list"></div><div id="user-manager-message" class="settings-actions" role="status"></div>
+                </section>
+                <section class="settings-pane" data-settings-pane="about" hidden>
+                  <div class="settings-section-head"><div><h2>About Arrcadia</h2><p>Your home-server media dashboard.</p></div></div>
+                  <div class="about-card"><b>One place for your media server</b><p>Arrcadia brings together your Sonarr, Radarr, Seerr, SABnzbd, qBittorrent, and Crafty status.</p><p>Dashboard integrations are read-only except for authorized Seerr request and Sonarr/Radarr library actions.</p><a href="https://github.com/Baeyne/Arrcadia" target="_blank" rel="noopener noreferrer">Arrcadia on GitHub ↗</a></div>
+                </section>
+              </div>
             </div>
           </section>
         </div>
       </main>
     </div>
     <dialog id="search-dialog" class="search-modal"><form method="dialog"><div class="search-dialog-box"><span>⌕</span><input id="global-search" placeholder="Search requests, library, services..." autocomplete="off"><button value="close">ESC</button></div><div class="search-hint">Search your media library or jump to a section</div><div id="search-results"></div></form></dialog>
+    <dialog id="library-add-dialog" class="library-add-dialog">
+      <div class="library-add-card">
+        <div class="dialog-heading"><div><div class="eyebrow">SONARR + RADARR</div><h2>Add to library</h2></div><button class="icon-button" id="close-library-add" type="button" aria-label="Close">×</button></div>
+        <label class="field"><span>ADD TO</span><select id="library-add-service"><option value="sonarr">Sonarr · Series</option><option value="radarr">Radarr · Movies</option></select></label>
+        <div class="library-add-search"><label class="field"><span>SEARCH TITLE</span><input id="library-add-title" type="search" maxlength="120" placeholder="Enter a movie or series title"></label><button class="button button-secondary" id="library-add-search-button" type="button">Search</button></div>
+        <div id="library-add-message" role="status" class="library-add-message"></div>
+        <div id="library-add-results" class="library-add-results"></div>
+        <div id="library-add-options" class="library-add-options" hidden>
+          <div class="field"><label for="library-root-folder">ROOT FOLDER</label><select id="library-root-folder"></select></div>
+          <div class="field"><label for="library-quality-profile">QUALITY PROFILE</label><select id="library-quality-profile"></select></div>
+          <div class="field" id="library-language-field"><label for="library-language-profile">LANGUAGE PROFILE</label><select id="library-language-profile"></select></div>
+          <button class="button button-primary" id="library-add-submit" type="button" disabled>Add selected title</button>
+        </div>
+      </div>
+    </dialog>
     <div class="toast" id="toast" role="status"></div>
     <script src="app.js"></script>
   </body>

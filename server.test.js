@@ -1,16 +1,18 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const test = require("node:test");
+const { after, test } = require("node:test");
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "arrcadia-dashboard-test-"));
 process.env.DATA_DIR = dataDir;
 process.env.ARRCADIA_MASTER_KEY = "ab".repeat(32);
 
-const { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections } = require("./server");
+const { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections, server } = require("./server");
+after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 const credentials = {
   sonarr: { url: "http://sonarr.test:8989", credentials: { secret: "sonarr-secret" } },
   radarr: { url: "http://radarr.test:7878", credentials: { secret: "radarr-secret" } },
@@ -39,6 +41,33 @@ async function fakeServiceFetch(input, options = {}) {
         headers: { "Content-Type": "image/jpeg", "Content-Length": "3" }
       });
     }
+    if (url.pathname === "/api/v3/rootfolder") return jsonResponse([{ path: "/series" }]);
+    if (url.pathname === "/api/v3/qualityprofile") return jsonResponse([{ id: 1, name: "HD" }]);
+    if (url.pathname === "/api/v3/languageprofile") return jsonResponse([{ id: 1, name: "English" }]);
+    if (url.pathname === "/api/v3/series/lookup") {
+      return jsonResponse([{
+        title: "Test Series",
+        titleSlug: "test-series",
+        year: 2024,
+        tmdbId: 456,
+        tvdbId: 123,
+        seasons: [{ seasonNumber: 1 }, { seasonNumber: 0 }]
+      }]);
+    }
+    if (url.pathname === "/api/v3/series" && options.method === "POST") {
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.tvdbId, 123);
+      assert.equal(payload.rootFolderPath, "/series");
+      assert.equal(payload.qualityProfileId, 1);
+      assert.equal(payload.languageProfileId, 1);
+      assert.equal(payload.addOptions.searchForMissingEpisodes, true);
+      return jsonResponse({ id: 10 });
+    }
+    if (url.pathname === "/api/v3/series/1" && options.method === "DELETE") {
+      assert.equal(url.searchParams.get("deleteFiles"), "true");
+      assert.equal(url.searchParams.get("addImportListExclusion"), "false");
+      return new Response(null, { status: 200 });
+    }
     return url.pathname.endsWith("/system/status")
       ? jsonResponse({ version: "4.0" })
       : jsonResponse([{
@@ -46,6 +75,7 @@ async function fakeServiceFetch(input, options = {}) {
         title: "Under the Dome",
         year: 2020,
         tmdbId: 1,
+        tvdbId: 44,
         overview: "A series overview.",
         seasonCount: 2,
         statistics: { episodeFileCount: 12, episodeCount: 14 }
@@ -53,6 +83,29 @@ async function fakeServiceFetch(input, options = {}) {
   }
   if (url.hostname === "radarr.test") {
     assert.equal(url.searchParams.get("apikey"), "radarr-secret");
+    if (url.pathname === "/api/v3/rootfolder") return jsonResponse([{ path: "/movies" }]);
+    if (url.pathname === "/api/v3/qualityprofile") return jsonResponse([{ id: 2, name: "HD Movies" }]);
+    if (url.pathname === "/api/v3/movie/lookup") {
+      return jsonResponse([{
+        title: "Test Movie",
+        titleSlug: "test-movie",
+        year: 2025,
+        tmdbId: 789
+      }]);
+    }
+    if (url.pathname === "/api/v3/movie" && options.method === "POST") {
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.tmdbId, 789);
+      assert.equal(payload.rootFolderPath, "/movies");
+      assert.equal(payload.qualityProfileId, 2);
+      assert.equal(payload.addOptions.searchForMovie, true);
+      return jsonResponse({ id: 20 });
+    }
+    if (url.pathname === "/api/v3/movie/2" && options.method === "DELETE") {
+      assert.equal(url.searchParams.get("deleteFiles"), "true");
+      assert.equal(url.searchParams.get("addImportExclusion"), "false");
+      return new Response(null, { status: 200 });
+    }
     return url.pathname.endsWith("/system/status")
       ? jsonResponse({ version: "5.0" })
       : jsonResponse([{
@@ -67,6 +120,13 @@ async function fakeServiceFetch(input, options = {}) {
   }
   if (url.hostname === "seerr.test") {
     assert.equal(options.headers["X-Api-Key"], "seerr-secret");
+    if (/\/api\/v1\/request\/\d+\/(approve|decline)$/.test(url.pathname)) {
+      assert.equal(options.method, "POST");
+      return new Response(null, { status: 200 });
+    }
+    if (/\/api\/v1\/request\/\d+$/.test(url.pathname) && options.method === "DELETE") {
+      return new Response(null, { status: 200 });
+    }
     if (url.pathname === "/api/v1/movie/99") {
       return jsonResponse({ title: "Requested Movie", releaseDate: "2025-01-01", posterPath: "/requested-movie.jpg", overview: "A movie synopsis." });
     }
@@ -122,7 +182,6 @@ test("dashboard aggregates live service data without returning credentials", asy
   const originalFetch = global.fetch;
   t.after(() => {
     global.fetch = originalFetch;
-    fs.rmSync(dataDir, { recursive: true, force: true });
   });
   writeConnections(credentials);
   global.fetch = fakeServiceFetch;
@@ -163,7 +222,7 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(dashboard.downloads[1].detail, "2024 · movies");
   assert.equal(dashboard.summary.activeDownloads, 2);
   assert.equal(dashboard.summary.libraryCount, 2);
-  assert.equal(dashboard.summary.requestCount, 1);
+  assert.equal(dashboard.summary.requestCount, 3);
   const posterResponse = {};
   await sendLibraryPoster({
     writeHead(status, headers) {
@@ -203,4 +262,167 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(partialDashboard.services.find((service) => service.id === "radarr").ok, false);
   assert.deepEqual(partialDashboard.library.map((item) => item.title), ["Under the Dome"]);
   assert.equal(partialDashboard.requests[2].title, "Live Movie");
+});
+
+test("accounts enforce roles, redact requester identities, and authorize media actions", async (t) => {
+  const originalFetch = global.fetch;
+  global.fetch = fakeServiceFetch;
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    global.fetch = originalFetch;
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  async function request(pathname, { method = "GET", body, cookie } = {}) {
+    const headers = { Origin: baseUrl };
+    if (cookie) headers.Cookie = cookie;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await originalFetch(`${baseUrl}${pathname}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const result = await response.json().catch(() => ({}));
+    const setCookie = response.headers.get("set-cookie");
+    return {
+      status: response.status,
+      result,
+      cookie: setCookie ? setCookie.split(";")[0] : ""
+    };
+  }
+
+  const setup = await request("/api/setup", {
+    method: "POST",
+    body: { username: "admin", password: "admin-password-12345" }
+  });
+  assert.equal(setup.status, 201);
+  assert.equal(setup.result.user.role, "admin");
+  const adminCookie = setup.cookie;
+
+  const createdModerator = await request("/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "moderator", displayName: "Media Mod", role: "moderator", password: "moderator-password-1234" }
+  });
+  assert.equal(createdModerator.status, 201);
+  const createdViewer = await request("/api/users", {
+    method: "POST",
+    cookie: adminCookie,
+    body: { username: "viewer", role: "viewer", password: "viewer-password-123456" }
+  });
+  assert.equal(createdViewer.status, 201);
+  const userList = await request("/api/users", { cookie: adminCookie });
+  assert.equal(userList.status, 200);
+  assert.equal("hash" in userList.result.users[0], false);
+  assert.equal("salt" in userList.result.users[0], false);
+
+  const moderatorLogin = await request("/api/login", {
+    method: "POST",
+    body: { username: "moderator", password: "moderator-password-1234" }
+  });
+  const viewerLogin = await request("/api/login", {
+    method: "POST",
+    body: { username: "viewer", password: "viewer-password-123456" }
+  });
+  assert.equal(moderatorLogin.status, 200);
+  assert.equal(viewerLogin.status, 200);
+
+  const adminDashboard = await request("/api/dashboard", { cookie: adminCookie });
+  assert.equal(adminDashboard.status, 200);
+  assert.equal(adminDashboard.result.requests[0].requester, "viewer");
+  const moderatorDashboard = await request("/api/dashboard", { cookie: moderatorLogin.cookie });
+  const viewerDashboard = await request("/api/dashboard", { cookie: viewerLogin.cookie });
+  for (const dashboard of [moderatorDashboard.result, viewerDashboard.result]) {
+    assert.equal("requester" in dashboard.requests[0], false);
+    assert.equal("requester" in dashboard.services.find((item) => item.id === "seerr").data.requests[0], false);
+  }
+  assert.equal((await request("/api/services", { cookie: moderatorLogin.cookie })).status, 403);
+  assert.equal((await request("/api/requests/3/approve", {
+    method: "POST",
+    cookie: viewerLogin.cookie,
+    body: {}
+  })).status, 403);
+  assert.equal((await request("/api/library/sonarr/1", {
+    method: "DELETE",
+    cookie: viewerLogin.cookie,
+    body: { deleteFiles: true }
+  })).status, 403);
+
+  assert.equal((await request("/api/requests/3/approve", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: {}
+  })).status, 200);
+  assert.equal((await request("/api/requests/5", {
+    method: "DELETE",
+    cookie: moderatorLogin.cookie,
+    body: { confirm: true }
+  })).status, 200);
+  const sonarrOptions = await request("/api/library/sonarr/options", { cookie: moderatorLogin.cookie });
+  assert.equal(sonarrOptions.status, 200);
+  assert.deepEqual(sonarrOptions.result.rootFolders, [{ path: "/series" }]);
+  const sonarrSearch = await request("/api/library/sonarr/search?term=Test", { cookie: moderatorLogin.cookie });
+  assert.equal(sonarrSearch.result.results[0].title, "Test Series");
+  const sonarrAdd = await request("/api/library/sonarr", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: { tvdbId: 123, rootFolderPath: "/series", qualityProfileId: 1, languageProfileId: 1 }
+  });
+  assert.equal(sonarrAdd.status, 201);
+  assert.equal(sonarrAdd.result.title, "Test Series");
+  const sonarrDelete = await request("/api/library/sonarr/1", {
+    method: "DELETE",
+    cookie: moderatorLogin.cookie,
+    body: { deleteFiles: true }
+  });
+  assert.equal(sonarrDelete.status, 200);
+
+  const radarrOptions = await request("/api/library/radarr/options", { cookie: moderatorLogin.cookie });
+  assert.equal(radarrOptions.status, 200);
+  const radarrAdd = await request("/api/library/radarr", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: { tmdbId: 789, rootFolderPath: "/movies", qualityProfileId: 2 }
+  });
+  assert.equal(radarrAdd.status, 201);
+  const radarrDelete = await request("/api/library/radarr/2", {
+    method: "DELETE",
+    cookie: moderatorLogin.cookie,
+    body: { deleteFiles: true }
+  });
+  assert.equal(radarrDelete.status, 200);
+  assert.equal((await request("/api/library/sonarr/1", {
+    method: "DELETE",
+    cookie: moderatorLogin.cookie,
+    body: {}
+  })).status, 400);
+
+  const admin = userList.result.users.find((item) => item.role === "admin");
+  assert.equal((await request(`/api/users/${admin.id}`, {
+    method: "PUT",
+    cookie: adminCookie,
+    body: { role: "viewer" }
+  })).status, 409);
+  assert.equal((await request(`/api/users/${admin.id}`, {
+    method: "DELETE",
+    cookie: adminCookie
+  })).status, 409);
+
+  const legacyPassword = "existing-admin-password-1234";
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(legacyPassword, salt, 64);
+  fs.writeFileSync(path.join(dataDir, "admin.json"), JSON.stringify({
+    salt: salt.toString("hex"),
+    hash: hash.toString("hex")
+  }));
+  const migratedLogin = await request("/api/login", {
+    method: "POST",
+    body: { username: "admin", password: legacyPassword }
+  });
+  assert.equal(migratedLogin.status, 200);
+  const migrated = JSON.parse(fs.readFileSync(path.join(dataDir, "admin.json"), "utf8"));
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.users[0].username, "admin");
+  assert.equal(migrated.users[0].role, "admin");
 });
