@@ -422,7 +422,7 @@ function truenasRpc(entry, method, params) {
         const auth = await call("auth.login_ex", [{
           mechanism: "API_KEY_PLAIN",
           username: entry.credentials.username,
-          password: entry.credentials.secret
+          api_key: entry.credentials.secret
         }]);
         if (!auth || auth.response_type !== "SUCCESS") {
           throw new HttpError(502, "TrueNAS authentication failed. Check the username and API key.");

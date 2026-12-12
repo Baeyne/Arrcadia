@@ -33,7 +33,7 @@ class FakeWebSocket extends EventTarget {
       assert.deepEqual(request.params, [{
         mechanism: "API_KEY_PLAIN",
         username: "storage-admin",
-        password: "truenas-api-key"
+        api_key: "truenas-api-key"
       }]);
       assert.equal(new URL(this.url).pathname, "/api/current");
       result = { response_type: "SUCCESS" };
