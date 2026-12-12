@@ -319,6 +319,18 @@ test("accounts enforce roles, redact requester identities, and authorize media a
     };
   }
 
+  const indexResponse = await originalFetch(`${baseUrl}/`);
+  assert.equal(indexResponse.status, 200);
+  const indexHtml = await indexResponse.text();
+  const scriptPath = indexHtml.match(/<script src="(app\.js\?v=([^"]+))"><\/script>/);
+  const stylePath = indexHtml.match(/<link rel="stylesheet" href="styles\.css\?v=([^"]+)">/);
+  assert.ok(scriptPath, "index.html should reference a versioned app script");
+  assert.ok(stylePath, "index.html should reference versioned styles");
+  assert.equal(stylePath[1], scriptPath[2]);
+  const appResponse = await originalFetch(`${baseUrl}/${scriptPath[1]}`);
+  assert.equal(appResponse.status, 200);
+  assert.match(await appResponse.text(), /searchParams\.get\("v"\)/);
+
   const setup = await request("/api/setup", {
     method: "POST",
     body: { username: "admin", password: "admin-password-12345" }

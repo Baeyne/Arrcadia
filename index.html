@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=1.0.0">
   </head>
   <body>
     <section class="auth-screen" id="auth-screen" hidden aria-live="polite">
@@ -48,6 +48,7 @@
           <div class="storage-card"><div class="storage-top"><span>STORAGE</span><span>Not connected</span></div><div class="storage-bottom"><span>Storage metrics aren’t provided by the configured services.</span></div></div>
           <button class="nav-item settings-link" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
           <div class="profile"><div class="avatar" id="profile-avatar">A</div><div><b id="profile-name">Admin</b><small id="profile-role">Administrator</small></div></div>
+          <small class="app-version" id="app-version"></small>
         </div>
       </aside>
 
@@ -198,6 +199,6 @@
       </div>
     </dialog>
     <div class="toast" id="toast" role="status"></div>
-    <script src="app.js"></script>
+    <script src="app.js?v=1.0.0"></script>
   </body>
 </html>

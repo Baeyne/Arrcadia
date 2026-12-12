@@ -1,3 +1,6 @@
+const appScriptUrl=document.currentScript&&document.currentScript.src;
+const appVersion=appScriptUrl?new URL(appScriptUrl).searchParams.get("v"):"";
+document.getElementById("app-version").textContent=appVersion?`Version ${appVersion}`:"Version unknown";
 const services = [
   {id:"sonarr",name:"Sonarr",logo:"S",className:"sonarr",description:"TV series management",urlPlaceholder:"http://sonarr-host:8989"},
   {id:"radarr",name:"Radarr",logo:"R",className:"radarr",description:"Movie management",urlPlaceholder:"http://radarr-host:7878"},

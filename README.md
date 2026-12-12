@@ -26,6 +26,10 @@ docker build -t arrcadia:local /mnt/MainStorage/ShareDrive/Arrcadia/build
 For later updates, copy the changed application files into the build directory,
 rebuild `arrcadia:local`, then restart or upgrade the Custom App so it recreates
 the container from the new image. The data and master-key mounts remain intact.
+The dashboard version appears at the bottom of the sidebar. For each pushed
+release, increment the `v` query parameter on both frontend assets in
+`index.html`; the JavaScript uses its own URL to display the version and the
+versioned URLs prevent browsers from reusing stale cached assets.
 
 ### Prepare TrueNAS storage
 
