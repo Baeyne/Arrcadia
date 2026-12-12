@@ -30,34 +30,43 @@ async function fakeServiceFetch(input, options = {}) {
     assert.equal(url.searchParams.get("apikey"), "sonarr-secret");
     return url.pathname.endsWith("/system/status")
       ? jsonResponse({ version: "4.0" })
-      : jsonResponse([{ id: 1, title: "Live Series", year: 2020, seasonCount: 2, statistics: { episodeFileCount: 12, episodeCount: 14 } }]);
+      : jsonResponse([{ id: 1, title: "Live Series", year: 2020, tmdbId: 1, seasonCount: 2, statistics: { episodeFileCount: 12, episodeCount: 14 } }]);
   }
   if (url.hostname === "radarr.test") {
     assert.equal(url.searchParams.get("apikey"), "radarr-secret");
     return url.pathname.endsWith("/system/status")
       ? jsonResponse({ version: "5.0" })
-      : jsonResponse([{ id: 2, title: "Live Movie", year: 2024, runtime: 120, hasFile: true }]);
+      : jsonResponse([{ id: 2, title: "Live Movie", year: 2024, tmdbId: 2, runtime: 120, hasFile: true }]);
   }
   if (url.hostname === "seerr.test") {
     assert.equal(options.headers["X-Api-Key"], "seerr-secret");
+    if (url.pathname === "/api/v1/movie/99") {
+      return jsonResponse({ title: "Requested Movie", releaseDate: "2025-01-01", overview: "A movie synopsis." });
+    }
+    if (url.pathname === "/api/v1/movie/2") {
+      return jsonResponse({ title: "Live Movie", releaseDate: "2024-01-01" });
+    }
+    if (url.pathname === "/api/v1/tv/101") {
+      return jsonResponse({ name: "Failed Series", firstAirDate: "2022-04-03", overview: "A series synopsis." });
+    }
     return jsonResponse({
       results: [{
         id: 3,
         status: 1,
         type: "movie",
-        media: { title: "Requested Movie", releaseDate: "2025-01-01" },
+        media: { tmdbId: 99, mediaType: "movie" },
         requestedBy: { username: "viewer" },
         createdAt: "2025-01-01T00:00:00.000Z"
       }, {
         id: 4,
         status: 4,
         type: "tv",
-        media: { name: "Failed Series" }
+        media: { tmdbId: 101, mediaType: "tv" }
       }, {
         id: 5,
         status: 5,
         type: "movie",
-        media: { title: "Completed Movie" }
+        media: { tmdbId: 2, mediaType: "movie" }
       }]
     });
   }
@@ -95,9 +104,16 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(dashboard.services.every((service) => service.ok), true);
   assert.deepEqual(dashboard.library.map((item) => item.title), ["Live Series", "Live Movie"]);
   assert.equal(dashboard.requests[0].title, "Requested Movie");
+  assert.equal(dashboard.requests[0].meta, "Movie · 2025");
+  assert.equal(dashboard.requests[0].overview, "A movie synopsis.");
   assert.equal(dashboard.requests[0].status, "pending");
+  assert.equal(dashboard.requests[1].title, "Failed Series");
+  assert.equal(dashboard.requests[1].meta, "TV Series · 2022");
+  assert.equal(dashboard.requests[1].overview, "A series synopsis.");
   assert.equal(dashboard.requests[1].kind, "Series");
   assert.equal(dashboard.requests[1].status, "failed");
+  assert.equal(dashboard.requests[2].title, "Live Movie");
+  assert.equal(dashboard.requests[2].meta, "Movie · 2024");
   assert.equal(dashboard.requests[2].status, "completed");
   assert.deepEqual(dashboard.downloads.map((item) => item.title), [
     "Live Download",
@@ -119,4 +135,5 @@ test("dashboard aggregates live service data without returning credentials", asy
   const partialDashboard = await loadDashboard();
   assert.equal(partialDashboard.services.find((service) => service.id === "radarr").ok, false);
   assert.deepEqual(partialDashboard.library.map((item) => item.title), ["Live Series"]);
+  assert.equal(partialDashboard.requests[2].title, "Live Movie");
 });

@@ -26,6 +26,7 @@ const serviceInfo = {
 const staticFiles = new Set(["index.html", "styles.css", "app.js"]);
 const sessions = new Map();
 const loginAttempts = new Map();
+const requestMetadataCache = new Map();
 
 function getMasterKey() {
   const keyFile = process.env.ARRCADIA_MASTER_KEY_FILE || "";
@@ -341,6 +342,7 @@ function mediaLibraryEntry(item, kind, source) {
     title: String(item.title || "Untitled"),
     kind,
     year: String(item.year || ""),
+    tmdbId: Number(item.tmdbId) || null,
     detail,
     quality: source,
     source
@@ -369,21 +371,28 @@ async function radarrData(entry) {
   };
 }
 
-function normalizeRequest(item) {
+function normalizeRequest(item, metadata = {}) {
   const media = item.media || {};
   const requestedBy = item.requestedBy || item.requestedByUser || {};
   const rawStatus = Number(item.status);
   const statusValue = String(item.status || "").toLowerCase();
   const mediaType = String(item.type || media.mediaType || item.mediaType || "").toLowerCase();
   const kind = mediaType === "movie" ? "Movie" : "Series";
+  const tmdbId = Number(media.tmdbId || item.tmdbId) || null;
+  const releaseDate = metadata.releaseDate || metadata.firstAirDate || media.releaseDate || media.firstAirDate || "";
+  const year = String(metadata.year || releaseDate).slice(0, 4);
+  const title = metadata.title || media.title || media.name || item.title ||
+    (tmdbId ? `${kind} #${tmdbId}` : "Untitled");
   const date = item.createdAt ? new Date(item.createdAt).toLocaleDateString("en", { month: "short", day: "numeric" }) : "";
   return {
     id: String(item.id),
-    title: String(media.title || media.name || item.title || "Untitled"),
-    meta: `${kind === "Movie" ? "Movie" : "TV Series"}${media.releaseDate ? ` · ${String(media.releaseDate).slice(0, 4)}` : media.firstAirDate ? ` · ${String(media.firstAirDate).slice(0, 4)}` : ""}`,
+    title: String(title),
+    meta: `${kind === "Movie" ? "Movie" : "TV Series"}${year ? ` · ${year}` : tmdbId ? ` · TMDB ${tmdbId}` : ""}`,
     requester: String(requestedBy.displayName || requestedBy.username || "User"),
     date,
     kind,
+    tmdbId,
+    overview: String(metadata.overview || media.overview || (metadata.error ? `Metadata lookup failed: ${metadata.error}` : "")),
     status: rawStatus === 1 || statusValue === "pending"
       ? "pending"
       : rawStatus === 2 || statusValue === "approved"
@@ -401,8 +410,78 @@ function normalizeRequest(item) {
 async function seerrData(entry) {
   const response = await serviceJson("seerr", entry, "api/v1/request?take=100&skip=0&filter=all");
   return {
-    requests: listFrom(response, ["results", "requests"]).map(normalizeRequest)
+    rawRequests: listFrom(response, ["results", "requests"])
   };
+}
+
+function cacheRequestMetadata(key, value, ttl) {
+  if (requestMetadataCache.size >= 500) {
+    requestMetadataCache.delete(requestMetadataCache.keys().next().value);
+  }
+  requestMetadataCache.set(key, { value, expiresAt: Date.now() + ttl });
+}
+
+async function fetchRequestMetadata(entry, request) {
+  if (!request.tmdbId) return { error: "TMDB ID is missing." };
+  const mediaType = request.kind === "Movie" ? "movie" : "tv";
+  const cacheKey = `${mediaType}:${request.tmdbId}`;
+  const cached = requestMetadataCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  try {
+    const details = await serviceJson("seerr", entry, `api/v1/${mediaType}/${request.tmdbId}`);
+    const metadata = {
+      title: String(details.title || details.name || ""),
+      year: String(details.releaseDate || details.firstAirDate || "").slice(0, 4),
+      overview: String(details.overview || "")
+    };
+    if (!metadata.title) throw new HttpError(502, "Seerr returned no title for this TMDB item.");
+    cacheRequestMetadata(cacheKey, metadata, 6 * 60 * 60 * 1000);
+    return metadata;
+  } catch (error) {
+    const metadata = { error: error instanceof Error ? error.message : "Metadata lookup failed." };
+    cacheRequestMetadata(cacheKey, metadata, 5 * 60 * 1000);
+    return metadata;
+  }
+}
+
+async function enrichSeerrRequests(entry, rawRequests, library) {
+  const normalized = rawRequests.map((item) => normalizeRequest(item));
+  const libraryByTmdbId = new Map(library
+    .filter((item) => item.tmdbId)
+    .map((item) => [`${item.kind}:${item.tmdbId}`, item]));
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < normalized.length) {
+      const index = nextIndex++;
+      const request = normalized[index];
+      if (!request.tmdbId) continue;
+      const hasTitle = request.title !== `${request.kind} #${request.tmdbId}` && request.title !== "Untitled";
+      const hasYear = /^\d{4}$/.test(request.meta.split(" · ").pop());
+      if (hasTitle && hasYear) continue;
+      const libraryKind = request.kind === "Movie" ? "movies" : "series";
+      const match = libraryByTmdbId.get(`${libraryKind}:${request.tmdbId}`);
+      const matchedYear = match && (match.year || (hasYear ? request.meta.split(" · ").pop() : ""));
+      if (match && match.title !== "Untitled" && matchedYear) {
+        normalized[index] = {
+          ...request,
+          title: hasTitle ? request.title : match.title,
+          meta: `${request.kind === "Movie" ? "Movie" : "TV Series"}${matchedYear ? ` · ${matchedYear}` : ""}`,
+          overview: request.overview || match.detail
+        };
+        continue;
+      }
+      const metadata = await fetchRequestMetadata(entry, request);
+      if (match) {
+        metadata.title = metadata.title || (match.title !== "Untitled" ? match.title : "");
+        metadata.year = metadata.year || match.year;
+        metadata.overview = metadata.overview || match.detail;
+      }
+      normalized[index] = normalizeRequest(rawRequests[index], metadata);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, normalized.length) }, worker));
+  return normalized;
 }
 
 function sabDownload(slot, state) {
@@ -566,6 +645,12 @@ async function loadDashboard() {
     ...(byId.sonarr.data && byId.sonarr.data.library || []),
     ...(byId.radarr.data && byId.radarr.data.library || [])
   ];
+  let requests = [];
+  if (byId.seerr.data) {
+    requests = await enrichSeerrRequests(connections.seerr, byId.seerr.data.rawRequests, library);
+    byId.seerr.data.requests = requests;
+    delete byId.seerr.data.rawRequests;
+  }
   const downloads = [
     ...(byId.sabnzbd.data && byId.sabnzbd.data.downloads || []),
     ...(byId.qbittorrent.data && byId.qbittorrent.data.downloads || [])
@@ -573,7 +658,7 @@ async function loadDashboard() {
   return {
     services,
     library,
-    requests: byId.seerr.data && byId.seerr.data.requests || [],
+    requests,
     downloads,
     summary: {
       libraryCount: library.length,
@@ -583,7 +668,7 @@ async function loadDashboard() {
         (byId.sabnzbd.data && byId.sabnzbd.data.speed || 0),
       completedDownloads: (byId.sabnzbd.data && byId.sabnzbd.data.completedCount || 0) +
         (byId.qbittorrent.data && byId.qbittorrent.data.downloads.filter((item) => item.progress === 100).length || 0),
-      requestCount: (byId.seerr.data && byId.seerr.data.requests.filter((item) => item.status === "pending").length) || 0
+      requestCount: requests.filter((item) => item.status === "pending").length
     }
   };
 }
