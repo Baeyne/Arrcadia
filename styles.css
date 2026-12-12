@@ -13,6 +13,11 @@
  .poster.has-image{overflow:hidden;padding:0}
  .poster-image{width:100%;height:100%;object-fit:cover;border-radius:inherit}
  .poster.has-image .poster-fallback{display:none}
+ .media-art{position:relative;display:grid;place-items:center;width:38px;height:48px;flex-shrink:0}
+ .download-poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:4px}
+ .media-art.has-poster .media-mini{display:none}
+ .media-label{display:block;min-width:0;overflow:hidden}
+ .media-label b,.media-label small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:1050px){.connection-row{grid-template-columns:120px minmax(130px,1fr) minmax(200px,1.4fr)}.connection-actions{grid-column:2/-1;justify-content:flex-end}.connection-name{grid-row:span 2}}
 .library-art.art-live{background:linear-gradient(145deg,#283b39,#36514a 55%,#1b211e)}
 .poster.live-movie{background:linear-gradient(145deg,#4c3b2e,#a36d3b 55%,#27221d)}

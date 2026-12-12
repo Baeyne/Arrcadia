@@ -32,6 +32,10 @@ document.addEventListener("error",event=>{
     const art=image.closest(".poster");
     if(art)art.classList.remove("has-image");
   }
+  if(image.classList.contains("download-poster")){
+    const art=image.closest(".media-art");
+    if(art)art.classList.remove("has-poster");
+  }
   image.remove();
 },true);
 function requestMarkup(item, full=false){
@@ -59,7 +63,11 @@ function renderLibrary(filter=libraryFilter, search=""){
   document.getElementById("library-grid").innerHTML=items.map(item=>`<article class="library-card"><div class="library-art art-live ${item.posterUrl?"has-poster":""}">${item.posterUrl?`<img class="library-poster" src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)} poster" loading="lazy" referrerpolicy="no-referrer">`:""}<span class="art-title">${escapeHtml(item.title)}</span><span class="library-type">${item.kind==="series"?"SERIES":"MOVIE"}</span></div><div class="library-details"><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.year)} · ${escapeHtml(item.detail)}</small>${item.overview?`<p class="library-overview">${escapeHtml(item.overview)}</p>`:""}<span class="quality">${escapeHtml(item.quality)}</span></div></article>`).join("")||`<div class="empty-state">No matching titles returned by your configured library services.</div>`;
 }
 function downloadRows(items){
-  const rows=items.map(d=>`<div class="download-row"><span class="media-name"><span class="media-mini ${d.client==="qBittorrent"?"mini-orange":"mini-blue"}">${d.client==="qBittorrent"?"DL":"NZB"}</span><span><b>${escapeHtml(d.title)}</b><small>${escapeHtml(d.detail)}</small></span></span><span class="client-label"><i class="client-dot ${d.client==="SABnzbd"?"sab-dot":"qbit-dot"}"></i>${escapeHtml(d.client)}</span><span class="progress-cell"><span class="progress-track ${d.client==="qBittorrent"?"purple-track":""}"><i style="width:${Math.max(0,Math.min(100,Number(d.progress)||0))}%"></i></span><small>${Math.round(Number(d.progress)||0)}%</small></span><span class="mono">${escapeHtml(d.eta)}</span><span class="status-label ${String(d.state).toLowerCase().includes("download")?"downloading":""}">${escapeHtml(d.state)}</span><span></span></div>`).join("");
+  const rows=items.map(d=>{
+    const fallback=d.client==="qBittorrent"?"DL":"NZB";
+    const poster=d.posterUrl?`<img class="download-poster" src="${escapeHtml(d.posterUrl)}" alt="${escapeHtml(d.title)} poster" loading="lazy" referrerpolicy="no-referrer">`:"";
+    return `<div class="download-row"><span class="media-name"><span class="media-art${d.posterUrl?" has-poster":""}">${poster}<span class="media-mini ${d.client==="qBittorrent"?"mini-orange":"mini-blue"}">${fallback}</span></span><span class="media-label"><b title="${escapeHtml(d.releaseTitle||d.title)}">${escapeHtml(d.title)}</b><small>${escapeHtml(d.detail)}</small></span></span><span class="client-label"><i class="client-dot ${d.client==="SABnzbd"?"sab-dot":"qbit-dot"}"></i>${escapeHtml(d.client)}</span><span class="progress-cell"><span class="progress-track ${d.client==="qBittorrent"?"purple-track":""}"><i style="width:${Math.max(0,Math.min(100,Number(d.progress)||0))}%"></i></span><small>${Math.round(Number(d.progress)||0)}%</small></span><span class="mono">${escapeHtml(d.eta)}</span><span class="status-label ${String(d.state).toLowerCase().includes("download")?"downloading":""}">${escapeHtml(d.state)}</span><span></span></div>`;
+  }).join("");
   const sources=serviceHealth.filter(item=>["sabnzbd","qbittorrent"].includes(item.id));
   const configured=sources.some(item=>item.configured);
   const available=sources.some(item=>item.ok);

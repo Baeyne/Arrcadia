@@ -66,7 +66,7 @@ function setSecurityHeaders(response) {
   response.setHeader("X-Frame-Options", "DENY");
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://image.tmdb.org; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+  response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
 }
 
 function parseCookies(header = "") {
@@ -331,15 +331,12 @@ function listFrom(value, keys = []) {
 
 function tmdbPosterUrl(posterPath) {
   if (typeof posterPath !== "string" || !/^\/[a-z0-9._/-]+$/i.test(posterPath) || posterPath.includes("..")) return "";
-  return `https://image.tmdb.org/t/p/w500${posterPath}`;
+  return `/api/tmdb-poster${posterPath}`;
 }
 
 function libraryPosterUrl(item, source) {
-  const poster = Array.isArray(item.images)
-    ? item.images.find((image) => String(image.coverType || "").toLowerCase() === "poster")
-    : null;
   const mediaId = Number(item.id);
-  return poster && Number.isSafeInteger(mediaId) && mediaId > 0
+  return Number.isSafeInteger(mediaId) && mediaId > 0
     ? `/api/library/${source.toLowerCase()}/${mediaId}/poster`
     : "";
 }
@@ -360,6 +357,9 @@ function mediaLibraryEntry(item, kind, source) {
     tmdbId: Number(item.tmdbId) || null,
     posterUrl: libraryPosterUrl(item, source),
     overview: String(item.overview || ""),
+    aliases: Array.isArray(item.alternateTitles)
+      ? item.alternateTitles.map((alias) => String(typeof alias === "string" ? alias : alias && alias.title || "")).filter(Boolean)
+      : [],
     detail,
     quality: source,
     source
@@ -481,7 +481,7 @@ async function enrichSeerrRequests(entry, rawRequests, library) {
       const libraryKind = request.kind === "Movie" ? "movies" : "series";
       const match = libraryByTmdbId.get(`${libraryKind}:${request.tmdbId}`);
       const matchedYear = match && (match.year || (hasYear ? request.meta.split(" · ").pop() : ""));
-      const matchedPosterUrl = request.posterUrl || (match && match.posterUrl);
+      const matchedPosterUrl = (match && match.posterUrl) || request.posterUrl;
       if (match && match.title !== "Untitled" && matchedYear && matchedPosterUrl) {
         normalized[index] = {
           ...request,
@@ -611,6 +611,69 @@ async function qbittorrentData(entry) {
   };
 }
 
+function mediaNameKey(value) {
+  return String(value || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function downloadKindHint(download) {
+  const releaseTitle = String(download.releaseTitle || download.title || "");
+  if (/\bS\d{1,2}E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b/i.test(releaseTitle)) return "series";
+  const category = String(download.detail || "");
+  if (/(^|[^a-z])(tv|series|sonarr)(?=$|[^a-z])/i.test(category)) return "series";
+  if (/(^|[^a-z])(movie|movies|radarr)(?=$|[^a-z])/i.test(category)) return "movies";
+  if (/\b(?:19|20)\d{2}\b/.test(releaseTitle)) return "movies";
+  return "";
+}
+
+function enrichDownloads(downloads, library, requests) {
+  const catalog = [
+    ...library,
+    ...requests.map((request) => ({
+      ...request,
+      kind: request.kind === "Movie" ? "movies" : "series"
+    }))
+  ];
+  const candidates = catalog
+    .flatMap((item) => [item.title, ...(item.aliases || [])].map((name) => ({
+      item,
+      name: mediaNameKey(name)
+    })))
+    .filter((candidate) => candidate.name)
+    .sort((left, right) => right.name.length - left.name.length);
+
+  return downloads.map((download) => {
+    const releaseTitle = String(download.releaseTitle || download.title || "");
+    const normalizedRelease = mediaNameKey(releaseTitle);
+    const kindHint = downloadKindHint(download);
+    const match = candidates.find((candidate) =>
+      (!kindHint || candidate.item.kind === kindHint) &&
+      (normalizedRelease === candidate.name || normalizedRelease.startsWith(`${candidate.name} `))
+    );
+    if (!match) return { ...download, releaseTitle };
+
+    const episode = releaseTitle.match(/\bS\d{1,2}E\d{1,3}\b|\b\d{1,2}x\d{1,3}\b/i);
+    const detail = [
+      episode ? episode[0].toUpperCase() : "",
+      match.item.year && match.item.kind === "movies" ? match.item.year : "",
+      download.detail
+    ].filter(Boolean).join(" · ");
+    return {
+      ...download,
+      title: match.item.title,
+      releaseTitle,
+      posterUrl: match.item.posterUrl || download.posterUrl || "",
+      detail
+    };
+  });
+}
+
 async function craftyData(entry) {
   const response = await serviceJson("crafty", entry, "api/v2/servers");
   const servers = listFrom(response.data, ["servers"]).length
@@ -677,10 +740,11 @@ async function loadDashboard() {
     byId.seerr.data.requests = requests;
     delete byId.seerr.data.rawRequests;
   }
-  const downloads = [
+  const rawDownloads = [
     ...(byId.sabnzbd.data && byId.sabnzbd.data.downloads || []),
     ...(byId.qbittorrent.data && byId.qbittorrent.data.downloads || [])
   ];
+  const downloads = enrichDownloads(rawDownloads, library, requests);
   return {
     services,
     library,
@@ -707,11 +771,10 @@ const mimeTypes = {
   ".svg": "image/svg+xml"
 };
 
-async function sendLibraryPoster(response, serviceId, entry, mediaId) {
-  const imageResponse = await serviceResponse(serviceId, entry, `MediaCover/${mediaId}/poster.jpg`);
+async function writePosterImage(response, imageResponse, source) {
   const contentType = String(imageResponse.headers.get("content-type") || "").split(";")[0].toLowerCase();
   if (!/^image\/(?:jpeg|png|webp|avif|gif)$/.test(contentType)) {
-    throw new HttpError(502, `${serviceInfo[serviceId].name} returned an invalid poster image.`);
+    throw new HttpError(502, `${source} returned an invalid poster image.`);
   }
   const contentLength = Number(imageResponse.headers.get("content-length"));
   const maxImageBytes = 8 * 1024 * 1024;
@@ -726,6 +789,26 @@ async function sendLibraryPoster(response, serviceId, entry, mediaId) {
     "Cache-Control": "private, max-age=3600"
   });
   response.end(image);
+}
+
+async function sendLibraryPoster(response, serviceId, entry, mediaId) {
+  const imageResponse = await serviceResponse(serviceId, entry, `MediaCover/${mediaId}/poster.jpg`);
+  return writePosterImage(response, imageResponse, serviceInfo[serviceId].name);
+}
+
+async function sendTmdbPoster(response, posterPath) {
+  if (!tmdbPosterUrl(posterPath)) throw new HttpError(404, "Invalid poster path.");
+  let imageResponse;
+  try {
+    imageResponse = await fetch(new URL(`/t/p/w500${posterPath}`, "https://image.tmdb.org"), {
+      signal: AbortSignal.timeout(10000),
+      redirect: "manual"
+    });
+  } catch {
+    throw new HttpError(502, "Could not reach the poster image service.");
+  }
+  if (!imageResponse.ok) throw new HttpError(502, `Poster image service returned HTTP ${imageResponse.status}.`);
+  return writePosterImage(response, imageResponse, "TMDB");
 }
 
 async function handleApi(request, response, url) {
@@ -797,6 +880,13 @@ async function handleApi(request, response, url) {
 
   if (pathname === "/api/dashboard" && request.method === "GET") {
     return sendJson(response, 200, await loadDashboard());
+  }
+
+  const tmdbPosterRoute = pathname.match(/^\/api\/tmdb-poster(\/[a-z0-9._/-]+)$/i);
+  if (tmdbPosterRoute) {
+    if (request.method !== "GET") throw new HttpError(405, "Method not allowed.");
+    if (tmdbPosterUrl(tmdbPosterRoute[1]) !== pathname) throw new HttpError(404, "Invalid poster path.");
+    return sendTmdbPoster(response, tmdbPosterRoute[1]);
   }
 
   const posterRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/(\d+)\/poster$/);
@@ -894,4 +984,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { loadDashboard, sendLibraryPoster, writeConnections };
+module.exports = { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections };
