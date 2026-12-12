@@ -1360,7 +1360,7 @@ async function handleApi(request, response, url) {
 
   const requestDeleteRoute = pathname.match(/^\/api\/requests\/(\d+)$/);
   if (requestDeleteRoute && request.method === "DELETE") {
-    requireRole(request, ["admin", "moderator"]);
+    requireRole(request, ["admin"]);
     requireSameOrigin(request);
     if (!Number.isSafeInteger(Number(requestDeleteRoute[1])) || Number(requestDeleteRoute[1]) <= 0) {
       throw new HttpError(400, "Invalid Seerr request ID.");

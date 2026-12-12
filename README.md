@@ -94,9 +94,10 @@ guide for the Custom App YAML screen and host-path storage configuration.
 - User passwords are stored as salted scrypt hashes. Login is rate-limited;
   sessions use an HttpOnly, Secure, SameSite=Strict cookie and expire after
   eight hours. Admins manage accounts and roles in **Settings → Users & access**.
-- Admins have full access, including service connections and requester names.
-  Moderators can approve or decline pending Seerr requests and add or remove
-  media in Sonarr/Radarr. Admins set the Root Folder and Quality Profile
+- Admins have full access, including service connections and requester names;
+  only Admins can remove Seerr requests. Moderators can approve or decline
+  pending Seerr requests and add or remove media in Sonarr/Radarr. Admins set
+  the Root Folder and Quality Profile
   defaults that constrain Moderator additions; Moderators cannot add media
   until those defaults are configured. Viewers have read-only dashboard access.
   Requester identities and service connection details are not sent to

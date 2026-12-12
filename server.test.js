@@ -407,6 +407,11 @@ test("accounts enforce roles, redact requester identities, and authorize media a
     method: "DELETE",
     cookie: moderatorLogin.cookie,
     body: { confirm: true }
+  })).status, 403);
+  assert.equal((await request("/api/requests/5", {
+    method: "DELETE",
+    cookie: adminCookie,
+    body: { confirm: true }
   })).status, 200);
   assert.equal((await request("/api/library/sonarr/options", { cookie: moderatorLogin.cookie })).status, 409);
   const sonarrDefaults = await request("/api/library/sonarr/defaults", {

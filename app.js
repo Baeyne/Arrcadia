@@ -63,8 +63,8 @@ document.addEventListener("error",event=>{
 function requestMarkup(item, full=false){
   const kind=item.kind==="Movie"?"Movie":"Series";
   const showRequester=isAdmin()&&item.requester;
-  const actions=full&&canManageMedia()
-    ?`<div class="request-actions">${item.status==="pending"?`<button class="small-action" data-request-action="approve" data-request-id="${escapeHtml(item.id)}">Approve</button><button class="small-action deny" data-request-action="decline" data-request-id="${escapeHtml(item.id)}">Decline</button>`:""}<button class="small-action deny" data-request-delete="${escapeHtml(item.id)}">Remove</button></div>`:"";
+  const actionButtons=full?`${canManageMedia()&&item.status==="pending"?`<button class="small-action" data-request-action="approve" data-request-id="${escapeHtml(item.id)}">Approve</button><button class="small-action deny" data-request-action="decline" data-request-id="${escapeHtml(item.id)}">Decline</button>`:""}${isAdmin()?`<button class="small-action deny" data-request-delete="${escapeHtml(item.id)}">Remove</button>`:""}`:"";
+  const actions=actionButtons?`<div class="request-actions">${actionButtons}</div>`:"";
   return `<div class="request-row" data-request="${escapeHtml(item.id)}" data-title="${escapeHtml(item.title.toLowerCase())}">${poster(kind==="Movie"?"FILM":"SERIES",kind==="Movie"?"live-movie":"live-series",item.posterUrl,item.title)}<div class="request-info"><div class="request-title">${escapeHtml(item.title)}</div><div class="request-meta">${escapeHtml(item.meta)}${showRequester?`<span class="bullet">·</span><span class="requester">@${escapeHtml(item.requester)}</span>`:""}</div>${full&&item.overview?`<small class="request-overview">${escapeHtml(item.overview)}</small>`:""}</div>${full?`<div class="request-user">${showRequester?`Requested by ${escapeHtml(item.requester)}`:""}<small>${escapeHtml(item.date)}</small></div>`:""}<span class="status-label ${item.status==="pending"?"downloading":"importing"}">${escapeHtml(item.status)}</span>${actions}</div>`;
 }
 function renderRequests(){
@@ -568,6 +568,7 @@ async function updateRequestStatus(button){
   finally{button.disabled=false;}
 }
 async function deleteSeerrRequest(button){
+  if(!isAdmin())return;
   const requestId=button.dataset.requestDelete;
   const item=requests.find(request=>request.id===requestId);
   if(!item||!window.confirm(`Remove "${item.title}" from Seerr? This will not remove it from Sonarr or Radarr.`))return;
