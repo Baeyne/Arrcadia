@@ -528,7 +528,22 @@ function tmdbPosterUrl(posterPath) {
   return `/api/tmdb-poster${posterPath}`;
 }
 
+function tmdbPosterUrlFromRemote(remoteUrl) {
+  if (typeof remoteUrl !== "string") return "";
+  let url;
+  try { url = new URL(remoteUrl); } catch { return ""; }
+  if (url.origin !== "https://image.tmdb.org") return "";
+  const match = url.pathname.match(/^\/t\/p\/[^/]+(\/[a-z0-9._/-]+)$/i);
+  return match ? tmdbPosterUrl(match[1]) : "";
+}
+
 function libraryPosterUrl(item, source) {
+  if (source === "Radarr") {
+    const poster = listFrom(item.images).find((image) =>
+      String(image.coverType).toLowerCase() === "poster" || Number(image.coverType) === 1);
+    const remotePosterUrl = tmdbPosterUrlFromRemote(poster && poster.remoteUrl || item.remotePoster);
+    if (remotePosterUrl) return remotePosterUrl;
+  }
   const mediaId = Number(item.id);
   return Number.isSafeInteger(mediaId) && mediaId > 0
     ? `/api/library/${source.toLowerCase()}/${mediaId}/poster`

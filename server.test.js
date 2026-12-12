@@ -113,9 +113,15 @@ async function fakeServiceFetch(input, options = {}) {
         title: "Live Movie",
         year: 2024,
         tmdbId: 2,
+        images: [{ coverType: "poster", remoteUrl: "https://image.tmdb.org/t/p/original/live-movie.jpg" }],
         overview: "A movie overview.",
         runtime: 120,
         hasFile: true
+      }, {
+        id: 3,
+        title: "Local Poster Fallback",
+        tmdbId: 3,
+        images: [{ coverType: "poster", remoteUrl: "https://example.invalid/poster.jpg" }]
       }]);
   }
   if (url.hostname === "seerr.test") {
@@ -188,11 +194,12 @@ test("dashboard aggregates live service data without returning credentials", asy
 
   const dashboard = await loadDashboard();
   assert.equal(dashboard.services.every((service) => service.ok), true);
-  assert.deepEqual(dashboard.library.map((item) => item.title), ["Under the Dome", "Live Movie"]);
+  assert.deepEqual(dashboard.library.map((item) => item.title), ["Under the Dome", "Live Movie", "Local Poster Fallback"]);
   assert.equal(dashboard.library[0].posterUrl, "/api/library/sonarr/1/poster");
   assert.equal(dashboard.library[0].overview, "A series overview.");
-  assert.equal(dashboard.library[1].posterUrl, "/api/library/radarr/2/poster");
+  assert.equal(dashboard.library[1].posterUrl, "/api/tmdb-poster/live-movie.jpg");
   assert.equal(dashboard.library[1].overview, "A movie overview.");
+  assert.equal(dashboard.library[2].posterUrl, "/api/library/radarr/3/poster");
   assert.equal(dashboard.requests[0].title, "Requested Movie");
   assert.equal(dashboard.requests[0].meta, "Movie · 2025");
   assert.equal(dashboard.requests[0].posterUrl, "/api/tmdb-poster/requested-movie.jpg");
@@ -221,7 +228,7 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(dashboard.downloads[1].progress, 100);
   assert.equal(dashboard.downloads[1].detail, "2024 · movies");
   assert.equal(dashboard.summary.activeDownloads, 2);
-  assert.equal(dashboard.summary.libraryCount, 2);
+  assert.equal(dashboard.summary.libraryCount, 3);
   assert.equal(dashboard.summary.requestCount, 3);
   const posterResponse = {};
   await sendLibraryPoster({
