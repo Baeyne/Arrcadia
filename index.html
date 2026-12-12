@@ -37,21 +37,14 @@
         <div class="nav-label">WORKSPACE</div>
         <nav class="main-nav" aria-label="Main navigation">
           <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Overview</button>
-          <button class="nav-item" data-view="requests"><span class="nav-icon">↗</span>Requests<span class="nav-count" id="request-nav-count">3</span></button>
+          <button class="nav-item" data-view="requests"><span class="nav-icon">↗</span>Requests<span class="nav-count" id="request-nav-count">0</span></button>
           <button class="nav-item" data-view="library"><span class="nav-icon">▤</span>Library</button>
           <button class="nav-item" data-view="downloads"><span class="nav-icon">⇩</span>Downloads<span class="nav-pulse"></span></button>
         </nav>
         <div class="nav-label services-label">YOUR SERVICES <button class="plus-button" id="manage-services" aria-label="Manage services">+</button></div>
-        <div class="service-nav">
-          <button class="service-link" data-view="services"><span class="service-logo sonarr">S</span><span>Sonarr</span><span class="status-dot good"></span></button>
-          <button class="service-link" data-view="services"><span class="service-logo radarr">R</span><span>Radarr</span><span class="status-dot good"></span></button>
-          <button class="service-link" data-view="services"><span class="service-logo seerr">S</span><span>Seerr</span><span class="status-dot good"></span></button>
-          <button class="service-link" data-view="services"><span class="service-logo sab">S</span><span>SABnzbd</span><span class="status-dot good"></span></button>
-          <button class="service-link" data-view="services"><span class="service-logo qbit">q</span><span>qBittorrent</span><span class="status-dot good"></span></button>
-          <button class="service-link" data-view="services"><span class="service-logo crafty">C</span><span>Crafty</span><span class="status-dot warn"></span></button>
-        </div>
+        <div class="service-nav" id="service-nav-list"></div>
         <div class="sidebar-bottom">
-          <div class="storage-card"><div class="storage-top"><span>STORAGE</span><span>68%</span></div><div class="storage-bar"><i></i></div><div class="storage-bottom"><span>6.8 TB used</span><span>10 TB</span></div></div>
+          <div class="storage-card"><div class="storage-top"><span>STORAGE</span><span>Not connected</span></div><div class="storage-bottom"><span>Storage metrics aren’t provided by the configured services.</span></div></div>
           <button class="nav-item settings-link" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
           <div class="profile"><div class="avatar">A</div><div><b>Admin</b><small>Server owner</small></div><button class="more-button" aria-label="Account options">···</button></div>
         </div>
@@ -61,7 +54,8 @@
         <header class="topbar">
           <div class="breadcrumbs"><span>Workspace</span><span class="crumb-sep">/</span><b id="page-name">Overview</b></div>
           <div class="top-actions">
-            <span class="demo-badge" id="data-mode-badge"><span></span> SAMPLE DATA</span>
+            <span class="demo-badge" id="data-mode-badge"><span></span> LOADING LIVE DATA</span>
+            <button class="icon-button" id="refresh-dashboard" aria-label="Refresh dashboard" title="Refresh dashboard">↻</button>
             <button class="icon-button" id="search-open" aria-label="Search">⌕</button>
             <button class="icon-button notification-button" aria-label="Notifications">♧<i></i></button>
             <button class="user-button" id="logout-button"><span class="avatar small">A</span><span>Sign out</span></button>
@@ -72,77 +66,66 @@
           <section class="view active" id="view-overview">
             <div class="welcome-row">
               <div><div class="eyebrow"><span class="live-dot"></span> <span id="today-label">YOUR SERVER DASHBOARD</span></div><h1>Your server, <span>at a glance.</span></h1><p class="welcome-copy">Everything in your media universe, all in one place.</p></div>
-              <button class="button button-primary" data-view="requests"><span>＋</span> Review requests <span class="button-count">3</span></button>
+              <button class="button button-primary" data-view="requests"><span>＋</span> Review requests <span class="button-count" id="overview-request-count">0</span></button>
             </div>
             <div class="stat-grid">
-              <article class="stat-card"><div class="stat-head"><span>IN YOUR LIBRARY</span><span class="stat-icon green">▤</span></div><div class="stat-number">1,284</div><div class="stat-foot"><span class="trend">↗ 24</span> added this month</div><div class="stat-spark spark-green"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
-              <article class="stat-card"><div class="stat-head"><span>IN PROGRESS</span><span class="stat-icon purple">⇩</span></div><div class="stat-number">7</div><div class="stat-foot">Across <b>2 download clients</b></div><div class="stat-spark spark-purple"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
-              <article class="stat-card"><div class="stat-head"><span>NEEDS YOUR ATTENTION</span><span class="stat-icon amber">✳</span></div><div class="stat-number">2</div><div class="stat-foot"><span class="attention-mark">●</span> 1 failed download · 1 service</div><div class="stat-spark spark-amber"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+              <article class="stat-card"><div class="stat-head"><span>IN YOUR LIBRARY</span><span class="stat-icon green">▤</span></div><div class="stat-number" id="library-count">—</div><div class="stat-foot">Movies and series in Sonarr and Radarr</div></article>
+              <article class="stat-card"><div class="stat-head"><span>IN PROGRESS</span><span class="stat-icon purple">⇩</span></div><div class="stat-number" id="active-download-count">—</div><div class="stat-foot">Active items across configured download clients</div></article>
+              <article class="stat-card"><div class="stat-head"><span>NEEDS YOUR ATTENTION</span><span class="stat-icon amber">✳</span></div><div class="stat-number" id="attention-count">—</div><div class="stat-foot" id="attention-summary">Service and download alerts</div></article>
             </div>
 
             <div class="content-grid">
               <section class="panel requests-panel">
-                <div class="panel-heading"><div><div class="eyebrow">FROM SEERR</div><h2>Requests <span class="count-pill">3</span></h2></div><button class="text-button" data-view="requests">All requests <span>→</span></button></div>
+                <div class="panel-heading"><div><div class="eyebrow">FROM SEERR</div><h2>Requests <span class="count-pill" id="overview-request-count-label">0</span></h2></div><button class="text-button" data-view="requests">All requests <span>→</span></button></div>
                 <div class="request-list" id="overview-request-list"></div>
               </section>
               <section class="panel services-panel">
                 <div class="panel-heading"><div><div class="eyebrow">SYSTEM STATUS</div><h2>Your services</h2></div><button class="icon-button subtle" data-view="services" aria-label="View all services">↗</button></div>
-                <div class="service-health">
-                  <div class="health-row"><span class="service-logo sonarr">S</span><span class="health-name">Sonarr<small>TV series</small></span><span class="health-state"><i class="status-dot good"></i> Operational</span><span class="health-latency">42 ms</span></div>
-                  <div class="health-row"><span class="service-logo radarr">R</span><span class="health-name">Radarr<small>Movies</small></span><span class="health-state"><i class="status-dot good"></i> Operational</span><span class="health-latency">38 ms</span></div>
-                  <div class="health-row"><span class="service-logo sab">S</span><span class="health-name">SABnzbd<small>Usenet client</small></span><span class="health-state"><i class="status-dot good"></i> Operational</span><span class="health-latency">12 ms</span></div>
-                  <div class="health-row"><span class="service-logo crafty">C</span><span class="health-name">Crafty<small>Minecraft server</small></span><span class="health-state state-warn"><i class="status-dot warn"></i> Attention</span><span class="health-latency">—</span></div>
-                </div>
-                <div class="service-footer"><span><i class="status-dot good"></i> 5 of 6 services online</span><button class="text-button" data-view="services">Manage services →</button></div>
+                <div class="service-health" id="overview-service-health"></div>
+                <div class="service-footer"><span id="service-summary"><i class="status-dot warn"></i> Waiting for service data</span><button class="text-button" data-view="services">Manage services →</button></div>
               </section>
             </div>
 
             <section class="panel downloads-panel">
               <div class="panel-heading"><div><div class="eyebrow">IN THE PIPELINE</div><h2>Recent downloads</h2></div><button class="text-button" data-view="downloads">Download queue <span>→</span></button></div>
-              <div class="download-table">
-                <div class="table-head"><span>NAME</span><span>CLIENT</span><span>PROGRESS</span><span>ETA</span><span>STATUS</span><span></span></div>
-                <div class="download-row"><span class="media-name"><span class="media-mini mini-blue">TV</span><span><b>The Bear</b><small>S03E04 · Violet</small></span></span><span class="client-label"><i class="client-dot sab-dot"></i>SABnzbd</span><span class="progress-cell"><span class="progress-track"><i style="width:72%"></i></span><small>72%</small></span><span class="mono">4 min</span><span class="status-label downloading">Downloading</span><button class="row-menu" aria-label="Download actions">···</button></div>
-                <div class="download-row"><span class="media-name"><span class="media-mini mini-orange">MV</span><span><b>Dune: Part Two</b><small>2024 · 2160p WEB-DL</small></span></span><span class="client-label"><i class="client-dot qbit-dot"></i>qBittorrent</span><span class="progress-cell"><span class="progress-track purple-track"><i style="width:34%"></i></span><small>34%</small></span><span class="mono">18 min</span><span class="status-label downloading">Downloading</span><button class="row-menu" aria-label="Download actions">···</button></div>
-                <div class="download-row"><span class="media-name"><span class="media-mini mini-red">TV</span><span><b>Severance</b><small>S02E01 · Hello, Ms. Cobel</small></span></span><span class="client-label"><i class="client-dot sab-dot"></i>SABnzbd</span><span class="progress-cell"><span class="progress-track"><i style="width:100%"></i></span><small>100%</small></span><span class="mono">Done</span><span class="status-label importing">Importing</span><button class="row-menu" aria-label="Download actions">···</button></div>
-              </div>
+              <div class="download-table" id="overview-download-table"></div>
             </section>
-            <footer class="page-footer"><span>Arrcadia <span class="footer-divider">·</span> Home server dashboard</span><span>All systems checked just now <i class="status-dot good"></i></span></footer>
+            <footer class="page-footer"><span>Arrcadia <span class="footer-divider">·</span> Home server dashboard</span><span id="dashboard-updated">Waiting for live service data</span></footer>
           </section>
 
           <section class="view" id="view-requests">
-            <div class="page-title-row"><div><div class="eyebrow">SEERR INBOX</div><h1>Requests</h1><p class="welcome-copy">Review what everyone wants to watch next.</p></div><span class="demo-note">Sample requests — connect Seerr to see yours</span></div>
-            <div class="filter-row"><div class="filter-tabs"><button class="filter-tab active" data-filter="pending">Pending <span>3</span></button><button class="filter-tab" data-filter="approved">Approved</button><button class="filter-tab" data-filter="all">All requests</button></div><button class="button button-secondary">↻ Refresh</button></div>
+            <div class="page-title-row"><div><div class="eyebrow">SEERR INBOX</div><h1>Requests</h1><p class="welcome-copy">Requests from your Seerr server.</p></div><span class="demo-note" id="requests-status-note">Loading requests…</span></div>
+            <div class="filter-row"><div class="filter-tabs"><button class="filter-tab active" data-filter="pending">Pending <span id="pending-request-count">0</span></button><button class="filter-tab" data-filter="approved">Approved</button><button class="filter-tab" data-filter="all">All requests</button></div><button class="button button-secondary" data-refresh-dashboard>↻ Refresh</button></div>
             <div class="panel full-panel"><div class="request-list full-request-list" id="full-request-list"></div></div>
           </section>
 
           <section class="view" id="view-library">
             <div class="page-title-row"><div><div class="eyebrow">YOUR COLLECTION</div><h1>Library</h1><p class="welcome-copy">Manage your movies and series across Sonarr and Radarr.</p></div><div class="library-search"><span>⌕</span><input id="library-search" placeholder="Search your library..." aria-label="Search library"></div></div>
-            <div class="filter-row"><div class="filter-tabs"><button class="filter-tab active" data-library-filter="all">Everything</button><button class="filter-tab" data-library-filter="series">Series</button><button class="filter-tab" data-library-filter="movies">Movies</button></div><span class="demo-note">Sample library</span></div>
+            <div class="filter-row"><div class="filter-tabs"><button class="filter-tab active" data-library-filter="all">Everything</button><button class="filter-tab" data-library-filter="series">Series</button><button class="filter-tab" data-library-filter="movies">Movies</button></div><span class="demo-note" id="library-status-note">Loading library…</span></div>
             <div class="library-grid" id="library-grid"></div>
           </section>
 
           <section class="view" id="view-downloads">
-            <div class="page-title-row"><div><div class="eyebrow">SABNZBD + QBITTORRENT</div><h1>Downloads</h1><p class="welcome-copy">Keep an eye on everything coming into your library.</p></div><button class="button button-secondary" id="pause-downloads">Ⅱ Pause all</button></div>
-            <div class="stat-grid compact-stats"><article class="stat-card"><div class="stat-head"><span>ACTIVE</span><span class="stat-icon purple">⇩</span></div><div class="stat-number">7</div><div class="stat-foot">3 SABnzbd · 4 qBittorrent</div></article><article class="stat-card"><div class="stat-head"><span>DOWNLOAD SPEED</span><span class="stat-icon green">↘</span></div><div class="stat-number">42.8 <small>MB/s</small></div><div class="stat-foot">Across both clients</div></article><article class="stat-card"><div class="stat-head"><span>COMPLETED TODAY</span><span class="stat-icon amber">✓</span></div><div class="stat-number">12</div><div class="stat-foot">86.4 GB downloaded</div></article></div>
-            <section class="panel downloads-panel full-downloads"><div class="panel-heading"><div><div class="eyebrow">ACTIVE + RECENT</div><h2>Queue</h2></div><div class="filter-tabs compact-tabs"><button class="filter-tab active">All clients</button><button class="filter-tab">SABnzbd</button><button class="filter-tab">qBittorrent</button></div></div><div class="download-table" id="full-download-table"></div></section>
+            <div class="page-title-row"><div><div class="eyebrow">SABNZBD + QBITTORRENT</div><h1>Downloads</h1><p class="welcome-copy">Live queue and recent download status.</p></div><button class="button button-secondary" data-refresh-dashboard>↻ Refresh</button></div>
+            <div class="stat-grid compact-stats"><article class="stat-card"><div class="stat-head"><span>ACTIVE</span><span class="stat-icon purple">⇩</span></div><div class="stat-number" id="downloads-active-count">—</div><div class="stat-foot">Across configured download clients</div></article><article class="stat-card"><div class="stat-head"><span>DOWNLOAD SPEED</span><span class="stat-icon green">↘</span></div><div class="stat-number" id="downloads-speed">—</div><div class="stat-foot">Combined current speed</div></article><article class="stat-card"><div class="stat-head"><span>COMPLETED IN RESULTS</span><span class="stat-icon amber">✓</span></div><div class="stat-number" id="downloads-completed-count">—</div><div class="stat-foot">Reported by connected download clients</div></article></div>
+            <section class="panel downloads-panel full-downloads"><div class="panel-heading"><div><div class="eyebrow">ACTIVE + RECENT</div><h2>Queue</h2></div><div class="filter-tabs compact-tabs"><button class="filter-tab active" data-download-filter="all">All clients</button><button class="filter-tab" data-download-filter="SABnzbd">SABnzbd</button><button class="filter-tab" data-download-filter="qBittorrent">qBittorrent</button></div></div><div class="download-table" id="full-download-table"></div></section>
           </section>
 
           <section class="view" id="view-services">
             <div class="page-title-row"><div><div class="eyebrow">CONNECTED APPS</div><h1>Services</h1><p class="welcome-copy">Monitor the tools that keep your server running.</p></div><button class="button button-primary" id="add-service">＋ Add a service</button></div>
             <div class="service-card-grid" id="service-card-grid"></div>
-            <div class="notice-card"><span class="notice-icon">i</span><span><b>Sample dashboard data</b><small>Connections are securely stored and testable, but library, request, and download panels are still sample data.</small></span><button class="text-button" data-view="settings">Open settings →</button></div>
+            <div class="notice-card"><span class="notice-icon">i</span><span><b>Live, read-only service data</b><small>Dashboard data is fetched from configured services. Service controls are not yet available.</small></span><button class="text-button" data-view="settings">Open settings →</button></div>
           </section>
 
           <section class="view" id="view-settings">
             <div class="page-title-row"><div><div class="eyebrow">PREFERENCES</div><h1>Settings</h1><p class="welcome-copy">Connect your services to bring Arrcadia to life.</p></div></div>
             <div class="settings-layout"><div class="settings-nav"><button class="settings-tab active">Connections</button><button class="settings-tab">General</button><button class="settings-tab">About</button></div>
-              <div class="settings-content"><div class="settings-section-head"><div><h2>Service connections</h2><p>Credentials are encrypted and stored by the Arrcadia backend. Use the service's internal URL reachable from the Docker container.</p></div><span class="demo-badge"><span></span> SERVER-ENCRYPTED</span></div><div class="security-note"><span>◇</span><span><b>Credentials stay on your server</b><small>API keys and passwords are encrypted at rest. The encryption key is held in your private .env file; keep a secure backup or saved credentials cannot be recovered.</small></span></div><div id="connection-form"></div><div class="settings-actions"><span id="settings-message">Loading service connections…</span></div></div>
+              <div class="settings-content"><div class="settings-section-head"><div><h2>Service connections</h2><p>Credentials are encrypted and stored by the Arrcadia backend. Use the service's internal URL reachable from the Docker container.</p></div><span class="demo-badge"><span></span> SERVER-ENCRYPTED</span></div><div class="security-note"><span>◇</span><span><b>Credentials stay on your server</b><small>API keys and passwords are encrypted at rest. Back up the private master-key file together with the app data; without it, saved credentials cannot be recovered.</small></span></div><div id="connection-form"></div><div class="settings-actions"><span id="settings-message">Loading service connections…</span></div></div>
             </div>
           </section>
         </div>
       </main>
     </div>
-    <dialog id="confirm-dialog" class="modal"><form method="dialog"><button class="modal-close" aria-label="Close">×</button><div class="modal-icon">!</div><div class="eyebrow">PLEASE CONFIRM</div><h2 id="modal-title">Remove from library?</h2><p id="modal-copy">This action cannot be undone.</p><fieldset class="fix-scope" id="fix-scope" style="display:none"><legend>FIX SCOPE</legend><label><input type="radio" name="fix-scope" value="episode" checked><span>Single episode</span></label><label><input type="radio" name="fix-scope" value="season"><span>Whole season</span></label></fieldset><label class="field episode-select-row" id="episode-select-row" style="display:none"><span id="fix-target-label">SELECT EPISODE</span><select id="episode-select"></select></label><label class="checkbox-row" id="delete-files-row"><input type="checkbox" id="delete-files"><span id="delete-files-label">Also delete files from disk</span></label><div class="modal-actions"><button class="button button-secondary" value="cancel">Cancel</button><button class="button button-danger" id="confirm-action" value="confirm">Remove</button></div></form></dialog>
     <dialog id="search-dialog" class="search-modal"><form method="dialog"><div class="search-dialog-box"><span>⌕</span><input id="global-search" placeholder="Search requests, library, services..." autocomplete="off"><button value="close">ESC</button></div><div class="search-hint">Search your media library or jump to a section</div><div id="search-results"></div></form></dialog>
     <div class="toast" id="toast" role="status"></div>
     <script src="app.js"></script>

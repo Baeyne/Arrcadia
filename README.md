@@ -1,8 +1,8 @@
 # Arrcadia
 
-A home media dashboard with a small, authenticated backend for storing service
-credentials. The library, request, and download panels still use sample data;
-the Connections page can save encrypted credentials and test service access.
+A home media dashboard with an authenticated backend for encrypted service
+credentials and live, read-only data from Sonarr, Radarr, Seerr, SABnzbd,
+qBittorrent, and Crafty.
 
 ## TrueNAS SCALE 25.04.2.6 Custom App
 
@@ -22,6 +22,10 @@ Copy `Dockerfile`, `server.js`, `index.html`, `app.js`, and `styles.css` into
 ```sh
 docker build -t arrcadia:local /mnt/MainStorage/ShareDrive/Arrcadia/build
 ```
+
+For later updates, copy the changed application files into the build directory,
+rebuild `arrcadia:local`, then restart or upgrade the Custom App so it recreates
+the container from the new image. The data and master-key mounts remain intact.
 
 ### Prepare TrueNAS storage
 
@@ -83,9 +87,9 @@ guide for the Custom App YAML screen and host-path storage configuration.
 - Service credentials are encrypted with AES-256-GCM before being written to
   the app data directory. The encryption key is mounted from a separate
   read-only host file and is never returned to the browser.
-- The backend only serves the dashboard's three static files. It does not
-  return stored secrets to the browser, and redirects are not followed when
-  testing service connections.
+- The backend fetches service data and returns normalized dashboard records;
+  stored credentials are never returned to the browser. Redirects are not
+  followed for service-data requests or connection tests.
 - Restrict TrueNAS administrative access and the dataset ACLs. Encryption at
   rest does not protect a compromised server or someone who can read both the
   app data and master key.
@@ -97,8 +101,13 @@ For regular Docker Compose hosts, generate a private `.env` key with
 `docker compose up -d --build`. The Compose file binds port 8787 to localhost.
 Keep `.env` private and use an HTTPS reverse proxy or Tailscale Serve.
 
-## Current limits
+## Live data and current limits
 
-Connection tests are implemented for the six configured services. The other
-dashboard views and Fix/delete/request actions are still previews and do not
-yet control the services.
+The dashboard fetches library items from Sonarr and Radarr, requests from Seerr,
+download queues and completion data from SABnzbd and qBittorrent, and
+availability from all six configured services. Data refreshes at sign-in, every
+minute while the page is open, or when you use **Refresh**. A failed service is
+reported separately so other connected services can still display their data.
+
+The dashboard integration is read-only. It does not yet approve Seerr requests,
+pause downloads, or perform library fix/delete actions.

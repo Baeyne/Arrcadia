@@ -265,6 +265,329 @@ async function testService(id, entry) {
   }
 }
 
+function serviceUrl(entry, pathname) {
+  return new URL(pathname.replace(/^\/+/, ""), `${entry.url.replace(/\/+$/, "")}/`);
+}
+
+async function serviceResponse(id, entry, pathname, options = {}) {
+  const endpoint = serviceUrl(entry, pathname);
+  const headers = { ...(options.headers || {}) };
+  if (id === "sonarr" || id === "radarr") {
+    endpoint.searchParams.set("apikey", entry.credentials.secret);
+  } else if (id === "seerr") {
+    headers["X-Api-Key"] = entry.credentials.secret;
+  } else if (id === "crafty") {
+    headers.Authorization = `Bearer ${entry.credentials.secret}`;
+  }
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      ...options,
+      headers,
+      signal: AbortSignal.timeout(10000),
+      redirect: "manual"
+    });
+  } catch {
+    throw new HttpError(502, `Could not reach ${serviceInfo[id].name}. Check its URL and that it is reachable from the Arrcadia container.`);
+  }
+  if (!response.ok) {
+    throw new HttpError(502, `${serviceInfo[id].name} returned HTTP ${response.status}. Check its URL and credentials.`);
+  }
+  return response;
+}
+
+async function serviceJson(id, entry, pathname, options) {
+  const response = await serviceResponse(id, entry, pathname, options);
+  try { return await response.json(); }
+  catch { throw new HttpError(502, `${serviceInfo[id].name} returned an invalid response.`); }
+}
+
+async function qbittorrentCookie(entry) {
+  const response = await serviceResponse("qbittorrent", entry, "api/v2/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      username: entry.credentials.username,
+      password: entry.credentials.password
+    })
+  });
+  if ((await response.text()).trim() !== "Ok.") {
+    throw new HttpError(502, "qBittorrent rejected the login. Check its Web UI credentials.");
+  }
+  const setCookie = response.headers.get("set-cookie") || "";
+  const cookie = setCookie.split(";")[0];
+  if (!cookie.includes("=")) throw new HttpError(502, "qBittorrent did not return a session cookie.");
+  return cookie;
+}
+
+function listFrom(value, keys = []) {
+  if (Array.isArray(value)) return value;
+  for (const key of keys) {
+    if (Array.isArray(value && value[key])) return value[key];
+  }
+  return [];
+}
+
+function mediaLibraryEntry(item, kind, source) {
+  const statistics = item.statistics || {};
+  const episodeFiles = Number(statistics.episodeFileCount || 0);
+  const episodes = Number(statistics.episodeCount || 0);
+  const seasons = Number(item.seasonCount || 0);
+  const detail = kind === "series"
+    ? `${seasons} seasons · ${episodeFiles} of ${episodes} episodes`
+    : item.runtime ? `${item.runtime} min · ${item.hasFile ? "Downloaded" : "Missing"}` : item.hasFile ? "Downloaded" : "Missing";
+  return {
+    id: `${source}-${item.id}`,
+    title: String(item.title || "Untitled"),
+    kind,
+    year: String(item.year || ""),
+    detail,
+    quality: source,
+    source
+  };
+}
+
+async function sonarrData(entry) {
+  const [series, status] = await Promise.all([
+    serviceJson("sonarr", entry, "api/v3/series"),
+    serviceJson("sonarr", entry, "api/v3/system/status")
+  ]);
+  return {
+    library: listFrom(series).map((item) => mediaLibraryEntry(item, "series", "Sonarr")),
+    version: String(status.version || "")
+  };
+}
+
+async function radarrData(entry) {
+  const [movies, status] = await Promise.all([
+    serviceJson("radarr", entry, "api/v3/movie"),
+    serviceJson("radarr", entry, "api/v3/system/status")
+  ]);
+  return {
+    library: listFrom(movies).map((item) => mediaLibraryEntry(item, "movies", "Radarr")),
+    version: String(status.version || "")
+  };
+}
+
+function normalizeRequest(item) {
+  const media = item.media || {};
+  const requestedBy = item.requestedBy || item.requestedByUser || {};
+  const rawStatus = Number(item.status);
+  const statusValue = String(item.status || "").toLowerCase();
+  const mediaType = String(item.type || media.mediaType || item.mediaType || "").toLowerCase();
+  const kind = mediaType === "movie" ? "Movie" : "Series";
+  const date = item.createdAt ? new Date(item.createdAt).toLocaleDateString("en", { month: "short", day: "numeric" }) : "";
+  return {
+    id: String(item.id),
+    title: String(media.title || media.name || item.title || "Untitled"),
+    meta: `${kind === "Movie" ? "Movie" : "TV Series"}${media.releaseDate ? ` · ${String(media.releaseDate).slice(0, 4)}` : media.firstAirDate ? ` · ${String(media.firstAirDate).slice(0, 4)}` : ""}`,
+    requester: String(requestedBy.displayName || requestedBy.username || "User"),
+    date,
+    kind,
+    status: rawStatus === 1 || statusValue === "pending"
+      ? "pending"
+      : rawStatus === 2 || statusValue === "approved"
+        ? "approved"
+        : rawStatus === 3 || statusValue === "declined"
+          ? "declined"
+          : rawStatus === 4 || statusValue === "failed"
+            ? "failed"
+            : rawStatus === 5 || statusValue === "completed" || statusValue === "available"
+              ? "completed"
+              : "other"
+  };
+}
+
+async function seerrData(entry) {
+  const response = await serviceJson("seerr", entry, "api/v1/request?take=100&skip=0&filter=all");
+  return {
+    requests: listFrom(response, ["results", "requests"]).map(normalizeRequest)
+  };
+}
+
+function sabDownload(slot, state) {
+  const percentage = Number(slot.percentage);
+  return {
+    id: String(slot.nzo_id || slot.id || slot.filename || `${slot.timeleft || ""}-${slot.status || state}`),
+    title: String(slot.filename || "Untitled download"),
+    detail: String(slot.cat || slot.status || state),
+    client: "SABnzbd",
+    progress: Number.isFinite(percentage) ? Math.max(0, Math.min(100, percentage)) : 0,
+    eta: String(slot.timeleft || (state === "Completed" ? "Done" : "—")),
+    state
+  };
+}
+
+async function sabnzbdData(entry) {
+  const queueUrl = serviceUrl(entry, "api");
+  queueUrl.searchParams.set("mode", "queue");
+  queueUrl.searchParams.set("output", "json");
+  queueUrl.searchParams.set("apikey", entry.credentials.secret);
+  const historyUrl = serviceUrl(entry, "api");
+  historyUrl.searchParams.set("mode", "history");
+  historyUrl.searchParams.set("limit", "10");
+  historyUrl.searchParams.set("output", "json");
+  historyUrl.searchParams.set("apikey", entry.credentials.secret);
+  const [queueResponse, historyResponse] = await Promise.all([
+    fetch(queueUrl, { signal: AbortSignal.timeout(10000), redirect: "manual" }),
+    fetch(historyUrl, { signal: AbortSignal.timeout(10000), redirect: "manual" })
+  ]);
+  if (!queueResponse.ok || !historyResponse.ok) {
+    throw new HttpError(502, `SABnzbd returned HTTP ${!queueResponse.ok ? queueResponse.status : historyResponse.status}. Check its URL and API key.`);
+  }
+  let queue;
+  let history;
+  try {
+    [queue, history] = await Promise.all([queueResponse.json(), historyResponse.json()]);
+  } catch {
+    throw new HttpError(502, "SABnzbd returned an invalid response.");
+  }
+  if (queue.error || history.error) {
+    throw new HttpError(502, `SABnzbd error: ${String(queue.error || history.error)}`);
+  }
+  const queueData = queue.queue || {};
+  const historyData = history.history || {};
+  const active = listFrom(queueData.slots).map((slot) => sabDownload(slot, String(slot.status || "Downloading")));
+  const recent = listFrom(historyData.slots).map((slot) => sabDownload(slot, String(slot.status || "Completed")));
+  return {
+    downloads: [...active, ...recent.slice(0, Math.max(0, 20 - active.length))],
+    activeCount: active.length,
+    speed: speedToBytesPerSecond(queueData.speed),
+    completedCount: recent.filter((item) => item.state.toLowerCase() === "completed").length
+  };
+}
+
+function speedToBytesPerSecond(value) {
+  const match = String(value || "").match(/([\d.]+)\s*(b|kb|kib|mb|mib|gb|gib)?\/s/i);
+  if (!match) return 0;
+  const amount = Number(match[1]);
+  const unit = (match[2] || "b").toLowerCase();
+  const power = unit.startsWith("g") ? 3 : unit.startsWith("m") ? 2 : unit.startsWith("k") ? 1 : 0;
+  return Math.round(amount * (unit.endsWith("i") ? 1024 : 1000) ** power);
+}
+
+function qbitState(state) {
+  return ({
+    downloading: "Downloading",
+    uploading: "Seeding",
+    stalledDL: "Stalled",
+    stalledUP: "Seeding",
+    queuedDL: "Queued",
+    queuedUP: "Queued",
+    pausedDL: "Paused",
+    pausedUP: "Paused",
+    checkingDL: "Checking",
+    checkingUP: "Checking",
+    error: "Error",
+    missingFiles: "Missing files",
+    moving: "Moving"
+  })[state] || String(state || "Unknown");
+}
+
+async function qbittorrentData(entry) {
+  const cookie = await qbittorrentCookie(entry);
+  const torrents = await serviceJson("qbittorrent", entry, "api/v2/torrents/info?limit=100", {
+    headers: { Cookie: cookie }
+  });
+  const downloads = listFrom(torrents).map((torrent) => ({
+    id: String(torrent.hash || torrent.name),
+    title: String(torrent.name || "Untitled torrent"),
+    detail: String(torrent.category || torrent.save_path || ""),
+    client: "qBittorrent",
+    progress: Math.max(0, Math.min(100, Number(torrent.progress || 0) * 100)),
+    eta: Number(torrent.eta) >= 0 ? `${Math.ceil(Number(torrent.eta) / 60)} min` : "—",
+    state: qbitState(torrent.state),
+    downloadSpeed: Number(torrent.dlspeed || 0)
+  }));
+  return {
+    downloads,
+    activeCount: downloads.filter((item) => ["Downloading", "Stalled", "Queued"].includes(item.state)).length,
+    speed: downloads.reduce((total, item) => total + item.downloadSpeed, 0)
+  };
+}
+
+async function craftyData(entry) {
+  const response = await serviceJson("crafty", entry, "api/v2/servers");
+  const servers = listFrom(response.data, ["servers"]).length
+    ? listFrom(response.data, ["servers"])
+    : listFrom(response, ["data", "servers"]);
+  return {
+    servers: servers.map((server) => ({
+      name: String(server.server_name || server.name || "Minecraft server"),
+      state: String(
+        server.stats && server.stats.running || server.server_stats && server.server_stats.running
+          ? "Running"
+          : typeof server.status === "string" ? server.status
+            : typeof server.server_status === "string" ? server.server_status
+              : "Stopped"
+      )
+    }))
+  };
+}
+
+async function loadServiceData(id, entry) {
+  const info = serviceInfo[id];
+  const credentials = entry && entry.credentials || {};
+  const configured = Boolean(entry && entry.url && (
+    info.credentialMode === "usernamePassword"
+      ? credentials.username && credentials.password
+      : credentials.secret
+  ));
+  if (!configured) return { id, name: info.name, configured: false, ok: false, url: "", error: "Not configured." };
+
+  const startedAt = Date.now();
+  try {
+    let data;
+    if (id === "sonarr") data = await sonarrData(entry);
+    else if (id === "radarr") data = await radarrData(entry);
+    else if (id === "seerr") data = await seerrData(entry);
+    else if (id === "sabnzbd") data = await sabnzbdData(entry);
+    else if (id === "qbittorrent") data = await qbittorrentData(entry);
+    else data = await craftyData(entry);
+    return { id, name: info.name, configured: true, ok: true, url: entry.url, latencyMs: Date.now() - startedAt, data };
+  } catch (error) {
+    return {
+      id,
+      name: info.name,
+      configured: true,
+      ok: false,
+      url: entry.url,
+      latencyMs: Date.now() - startedAt,
+      error: error instanceof Error ? error.message : "Unable to load service data."
+    };
+  }
+}
+
+async function loadDashboard() {
+  const connections = readConnections();
+  const services = await Promise.all(Object.keys(serviceInfo).map((id) => loadServiceData(id, connections[id])));
+  const byId = Object.fromEntries(services.map((service) => [service.id, service]));
+  const library = [
+    ...(byId.sonarr.data && byId.sonarr.data.library || []),
+    ...(byId.radarr.data && byId.radarr.data.library || [])
+  ];
+  const downloads = [
+    ...(byId.sabnzbd.data && byId.sabnzbd.data.downloads || []),
+    ...(byId.qbittorrent.data && byId.qbittorrent.data.downloads || [])
+  ];
+  return {
+    services,
+    library,
+    requests: byId.seerr.data && byId.seerr.data.requests || [],
+    downloads,
+    summary: {
+      libraryCount: library.length,
+      activeDownloads: (byId.sabnzbd.data && byId.sabnzbd.data.activeCount || 0) +
+        (byId.qbittorrent.data && byId.qbittorrent.data.activeCount || 0),
+      downloadSpeed: (byId.qbittorrent.data && byId.qbittorrent.data.speed || 0) +
+        (byId.sabnzbd.data && byId.sabnzbd.data.speed || 0),
+      completedDownloads: (byId.sabnzbd.data && byId.sabnzbd.data.completedCount || 0) +
+        (byId.qbittorrent.data && byId.qbittorrent.data.downloads.filter((item) => item.progress === 100).length || 0),
+      requestCount: (byId.seerr.data && byId.seerr.data.requests.filter((item) => item.status === "pending").length) || 0
+    }
+  };
+}
+
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -338,6 +661,10 @@ async function handleApi(request, response, url) {
 
   if (pathname === "/api/services" && request.method === "GET") {
     return sendJson(response, 200, { services: publicConnections(readConnections()) });
+  }
+
+  if (pathname === "/api/dashboard" && request.method === "GET") {
+    return sendJson(response, 200, await loadDashboard());
   }
 
   const serviceRoute = pathname.match(/^\/api\/services\/([a-z]+)(?:\/(test))?$/);
@@ -418,6 +745,10 @@ const server = http.createServer((request, response) => {
   });
 });
 
-server.listen(port, "0.0.0.0", () => {
-  console.log(`Arrcadia listening on port ${port}.`);
-});
+if (require.main === module) {
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`Arrcadia listening on port ${port}.`);
+  });
+}
+
+module.exports = { loadDashboard, writeConnections };
