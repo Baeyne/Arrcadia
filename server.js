@@ -21,7 +21,8 @@ const serviceInfo = {
   radarr: { name: "Radarr", credentialMode: "apiKey" },
   seerr: { name: "Seerr", credentialMode: "apiKey" },
   sabnzbd: { name: "SABnzbd", credentialMode: "apiKey" },
-  qbittorrent: { name: "qBittorrent", credentialMode: "usernamePassword" }
+  qbittorrent: { name: "qBittorrent", credentialMode: "usernamePassword" },
+  truenas: { name: "TrueNAS", credentialMode: "usernameApiKey" }
 };
 const staticFiles = new Set(["index.html", "styles.css", "app.js"]);
 const sessions = new Map();
@@ -274,7 +275,9 @@ function publicConnections(connections) {
     const credentials = current.credentials || {};
     const hasCredentials = info.credentialMode === "usernamePassword"
       ? Boolean(credentials.username && credentials.password)
-      : Boolean(credentials.secret);
+      : info.credentialMode === "usernameApiKey"
+        ? Boolean(credentials.username && credentials.secret)
+        : Boolean(credentials.secret);
     return {
       id,
       name: info.name,
@@ -338,6 +341,10 @@ async function testService(id, entry) {
         redirect: "manual"
       });
       if (response.ok && (await response.text()).trim() !== "Ok.") throw new HttpError(502, "qBittorrent rejected the login. Check its Web UI credentials.");
+    } else if (id === "truenas") {
+      if (!entry.credentials.username || !entry.credentials.secret) throw new HttpError(400, "Save the TrueNAS username and API key before testing.");
+      await truenasStorageData(entry);
+      return { ok: true, message: "TrueNAS responded successfully." };
     } else {
       throw new HttpError(404, "Unknown service.");
     }
@@ -351,6 +358,112 @@ async function testService(id, entry) {
 
 function serviceUrl(entry, pathname) {
   return new URL(pathname.replace(/^\/+/, ""), `${entry.url.replace(/\/+$/, "")}/`);
+}
+
+function truenasRpc(entry, method, params) {
+  return new Promise((resolve, reject) => {
+    const endpoint = serviceUrl(entry, "api/current");
+    endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
+    let socket;
+    try {
+      socket = new WebSocket(endpoint.toString());
+    } catch {
+      reject(new HttpError(502, "Could not open the TrueNAS API connection. Check its URL."));
+      return;
+    }
+
+    let nextId = 0;
+    let settled = false;
+    const pending = new Map();
+    const timeout = setTimeout(() => {
+      finish(new HttpError(502, "TrueNAS API request timed out."));
+    }, 10000);
+
+    function finish(error, result) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      pending.clear();
+      if (socket.readyState === 1) socket.close();
+      if (error) reject(error);
+      else resolve(result);
+    }
+
+    function call(methodName, callParams) {
+      return new Promise((resolveCall, rejectCall) => {
+        const id = ++nextId;
+        pending.set(id, { resolve: resolveCall, reject: rejectCall });
+        try {
+          socket.send(JSON.stringify({ id, msg: "method", method: methodName, params: callParams }));
+        } catch (error) {
+          pending.delete(id);
+          rejectCall(error);
+        }
+      });
+    }
+
+    socket.addEventListener("message", event => {
+      let message;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        finish(new HttpError(502, "TrueNAS returned an invalid API response."));
+        return;
+      }
+      if (!message || !pending.has(message.id)) return;
+      const request = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) request.reject(new Error("TrueNAS API request failed."));
+      else request.resolve(message.result);
+    });
+
+    socket.addEventListener("open", () => {
+      (async () => {
+        const auth = await call("auth.login_ex", [{
+          mechanism: "API_KEY_PLAIN",
+          username: entry.credentials.username,
+          password: entry.credentials.secret
+        }]);
+        if (!auth || auth.response_type !== "SUCCESS") {
+          throw new HttpError(502, "TrueNAS authentication failed. Check the username and API key.");
+        }
+        const result = await call(method, params);
+        finish(null, result);
+      })().catch(error => {
+        finish(error instanceof HttpError
+          ? error
+          : new HttpError(502, "TrueNAS API request failed. Check the URL, credentials, and read permissions."));
+      });
+    }, { once: true });
+
+    socket.addEventListener("error", () => {
+      finish(new HttpError(502, "Could not reach TrueNAS. Check its URL and TLS certificate."));
+    }, { once: true });
+    socket.addEventListener("close", () => {
+      if (!settled) finish(new HttpError(502, "TrueNAS closed the API connection."));
+    }, { once: true });
+  });
+}
+
+async function truenasStorageData(entry) {
+  const stats = await truenasRpc(entry, "filesystem.statfs", ["/mnt/MainStorage"]);
+  const totalBytes = Number(stats && stats.total_bytes);
+  const freeBytes = Number(stats && stats.free_bytes);
+  const availableBytes = Number(stats && stats.avail_bytes);
+  if (!stats || stats.total_bytes == null || stats.free_bytes == null || stats.avail_bytes == null ||
+      !Number.isFinite(totalBytes) || totalBytes <= 0 ||
+      !Number.isFinite(freeBytes) || freeBytes < 0 || freeBytes > totalBytes ||
+      !Number.isFinite(availableBytes) || availableBytes < 0 || availableBytes > freeBytes) {
+    throw new HttpError(502, "TrueNAS returned invalid MainStorage capacity data.");
+  }
+  const usedBytes = totalBytes - freeBytes;
+  return {
+    pool: "MainStorage",
+    totalBytes,
+    usedBytes,
+    availableBytes,
+    usedPercent: Math.min(100, Math.round(usedBytes / totalBytes * 100))
+  };
 }
 
 async function serviceResponse(id, entry, pathname, options = {}) {
@@ -976,7 +1089,9 @@ async function loadServiceData(id, entry) {
   const configured = Boolean(entry && entry.url && (
     info.credentialMode === "usernamePassword"
       ? credentials.username && credentials.password
-      : credentials.secret
+      : info.credentialMode === "usernameApiKey"
+        ? credentials.username && credentials.secret
+        : credentials.secret
   ));
   if (!configured) return { id, name: info.name, configured: false, ok: false, url: "", error: "Not configured." };
 
@@ -988,6 +1103,7 @@ async function loadServiceData(id, entry) {
     else if (id === "seerr") data = await seerrData(entry);
     else if (id === "sabnzbd") data = await sabnzbdData(entry);
     else if (id === "qbittorrent") data = await qbittorrentData(entry);
+    else if (id === "truenas") data = { storage: await truenasStorageData(entry) };
     else throw new HttpError(404, "Unknown service.");
     return { id, name: info.name, configured: true, ok: true, url: entry.url, latencyMs: Date.now() - startedAt, data };
   } catch (error) {
@@ -1028,6 +1144,7 @@ async function loadDashboard() {
   const downloads = enrichDownloads(rawDownloads, library, requests);
   return {
     services,
+    storage: byId.truenas.data && byId.truenas.data.storage || null,
     library,
     requests,
     downloads,
@@ -1567,6 +1684,11 @@ async function handleApi(request, response, url) {
         const password = typeof body.password === "string" ? body.password : "";
         credentials = username && password ? { username, password } : current.credentials;
         if (Boolean(username) !== Boolean(password)) throw new HttpError(400, "Enter both qBittorrent username and password.");
+      } else if (serviceInfo[id].credentialMode === "usernameApiKey") {
+        const username = typeof body.username === "string" ? body.username.trim() : "";
+        const secret = typeof body.secret === "string" ? body.secret : "";
+        credentials = username && secret ? { username, secret } : current.credentials;
+        if (Boolean(username) !== Boolean(secret)) throw new HttpError(400, "Enter both the TrueNAS username and API key.");
       } else {
         const secret = typeof body.secret === "string" ? body.secret : "";
         credentials = secret ? { secret } : current.credentials;

@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=1.0.3">
+    <link rel="stylesheet" href="styles.css?v=1.0.4">
   </head>
   <body>
     <section class="auth-screen" id="auth-screen" hidden aria-live="polite">
@@ -45,7 +45,7 @@
         <div class="nav-label services-label">YOUR SERVICES <button class="plus-button" id="manage-services" aria-label="Manage services">+</button></div>
         <div class="service-nav" id="service-nav-list"></div>
         <div class="sidebar-bottom">
-          <div class="storage-card"><div class="storage-top"><span>STORAGE</span><span>Not integrated</span></div><div class="storage-bottom"><span>Storage metrics require a TrueNAS integration, which is not available yet.</span></div></div>
+          <div class="storage-card"><div class="storage-top"><span>STORAGE · MAINSTORAGE</span><span id="storage-status">Loading</span></div><div class="storage-bottom"><span id="storage-usage">Waiting for storage data…</span><div class="storage-meter" id="storage-meter" role="progressbar" aria-label="MainStorage used capacity" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><i id="storage-meter-fill"></i></div><small id="storage-available"></small></div></div>
           <button class="nav-item settings-link" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
           <div class="profile"><div class="avatar" id="profile-avatar">A</div><div><b id="profile-name">Admin</b><small id="profile-role">Administrator</small></div></div>
           <small class="app-version" id="app-version"></small>
@@ -130,7 +130,7 @@
             </div>
               <div class="settings-content">
                 <section class="settings-pane" data-settings-pane="connections">
-                  <div class="settings-section-head"><div><h2>Service connections</h2><p>Credentials are encrypted and stored by the Arrcadia backend. Use the service's internal URL reachable from the Docker container.</p></div><span class="demo-badge"><span></span> SERVER-ENCRYPTED</span></div>
+                  <div class="settings-section-head"><div><h2>Service connections</h2><p>Credentials are encrypted and stored by the Arrcadia backend. Use the service's internal URL reachable from the Docker container. TrueNAS reports only the MainStorage pool; use a read-only API key with filesystem attribute access.</p></div><span class="demo-badge"><span></span> SERVER-ENCRYPTED</span></div>
                   <div class="security-note"><span>◇</span><span><b>Credentials stay on your server</b><small>API keys and passwords are encrypted at rest. Back up the private master-key file together with the app data; without it, saved credentials cannot be recovered.</small></span></div>
                   <div id="connection-form"></div><div class="settings-actions"><span id="settings-message">Loading service connections…</span></div>
                 </section>
@@ -163,7 +163,7 @@
                 </section>
                 <section class="settings-pane" data-settings-pane="about" hidden>
                   <div class="settings-section-head"><div><h2>About Arrcadia</h2><p>Your home-server media dashboard.</p></div></div>
-                  <div class="about-card"><b>One place for your media server</b><p>Arrcadia brings together your Sonarr, Radarr, Seerr, SABnzbd, and qBittorrent status.</p><p>Dashboard integrations are read-only except for authorized Seerr request and Sonarr/Radarr library actions.</p><a href="https://github.com/Baeyne/Arrcadia" target="_blank" rel="noopener noreferrer">Arrcadia on GitHub ↗</a></div>
+                  <div class="about-card"><b>One place for your media server</b><p>Arrcadia brings together your Sonarr, Radarr, Seerr, SABnzbd, qBittorrent, and TrueNAS status.</p><p>Dashboard integrations are read-only except for authorized Seerr request and Sonarr/Radarr library actions.</p><a href="https://github.com/Baeyne/Arrcadia" target="_blank" rel="noopener noreferrer">Arrcadia on GitHub ↗</a></div>
                 </section>
               </div>
             </div>
@@ -199,6 +199,6 @@
       </div>
     </dialog>
     <div class="toast" id="toast" role="status"></div>
-    <script src="app.js?v=1.0.3"></script>
+    <script src="app.js?v=1.0.4"></script>
   </body>
 </html>

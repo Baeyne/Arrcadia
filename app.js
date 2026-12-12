@@ -6,7 +6,8 @@ const services = [
   {id:"radarr",name:"Radarr",logo:"R",className:"radarr",description:"Movie management",urlPlaceholder:"http://radarr-host:7878"},
   {id:"seerr",name:"Seerr",logo:"S",className:"seerr",description:"Media requests",urlPlaceholder:"http://seerr-host:5055"},
   {id:"sabnzbd",name:"SABnzbd",logo:"S",className:"sab",description:"Usenet downloads",urlPlaceholder:"http://sabnzbd-host:8080"},
-  {id:"qbittorrent",name:"qBittorrent",logo:"q",className:"qbit",description:"Torrent downloads",urlPlaceholder:"http://qbittorrent-host:8081"}
+  {id:"qbittorrent",name:"qBittorrent",logo:"q",className:"qbit",description:"Torrent downloads",urlPlaceholder:"http://qbittorrent-host:8081"},
+  {id:"truenas",name:"TrueNAS",logo:"T",className:"truenas",description:"MainStorage capacity",urlPlaceholder:"https://truenas-host"}
 ];
 const requests = [];
 const library = [];
@@ -119,6 +120,7 @@ function renderServices(){
       else if(state&&state.ok&&service.id==="radarr")detailText=`${state.data.library.length} movies · v${state.data.version}`;
       else if(state&&state.ok&&service.id==="seerr")detailText=`${state.data.requests.length} requests`;
       else if(state&&state.ok&&(service.id==="sabnzbd"||service.id==="qbittorrent"))detailText=`${state.data.activeCount} active · ${formatSpeed(state.data.speed)}`;
+      else if(state&&state.ok&&service.id==="truenas")detailText=`${state.data.storage.usedPercent}% used · ${formatBytes(state.data.storage.availableBytes)} available`;
     }
     const detail=detailText?`<small class="${state&&state.ok?"service-data":"service-error"}">${escapeHtml(detailText)}</small>`:"";
     const configure=isAdmin()?`<button data-view="settings">Configure →</button>`:"";
@@ -132,6 +134,39 @@ function formatSpeed(bytesPerSecond){
   if(value>=1000*1000)return `${(value/1000/1000).toFixed(1)} MB/s`;
   if(value>=1000)return `${(value/1000).toFixed(1)} KB/s`;
   return `${Math.round(value)} B/s`;
+}
+function formatBytes(bytes){
+  let value=Number(bytes);
+  if(!Number.isFinite(value)||value<0)return "—";
+  if(value<1024)return `${Math.round(value)} B`;
+  const units=["KiB","MiB","GiB","TiB","PiB"];
+  let unit=-1;
+  while(value>=1024&&unit<units.length-1){value/=1024;unit++;}
+  return `${value.toFixed(value>=10?1:2)} ${units[unit]}`;
+}
+function renderStorageCard(storage){
+  const state=serviceHealth.find(item=>item.id==="truenas");
+  const status=document.getElementById("storage-status");
+  const usage=document.getElementById("storage-usage");
+  const available=document.getElementById("storage-available");
+  const meter=document.getElementById("storage-meter");
+  const fill=document.getElementById("storage-meter-fill");
+  if(!storage){
+    status.textContent=isAdmin()&&state&&!state.configured?"Not configured":"Unavailable";
+    usage.textContent=isAdmin()&&state&&!state.configured
+      ?"Connect TrueNAS to report MainStorage capacity."
+      :"MainStorage capacity is currently unavailable.";
+    available.textContent="";
+    meter.hidden=true;
+    return;
+  }
+  const percent=Math.max(0,Math.min(100,Number(storage.usedPercent)||0));
+  status.textContent=`${percent}% used`;
+  usage.textContent=`${formatBytes(storage.usedBytes)} of ${formatBytes(storage.totalBytes)}`;
+  available.textContent=`${formatBytes(storage.availableBytes)} available`;
+  fill.style.width=`${percent}%`;
+  meter.setAttribute("aria-valuenow",String(percent));
+  meter.hidden=false;
 }
 function renderDownloads(){
   const visible=downloadFilter==="all"?downloads:downloads.filter(item=>item.client===downloadFilter);
@@ -202,6 +237,7 @@ function renderDashboard(data){
   renderDownloads();
   renderServiceHealth();
   renderServices();
+  renderStorageCard(data.storage);
   document.getElementById("dashboard-updated").textContent=`Live data refreshed ${new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}).format(new Date())}`;
 }
 async function refreshDashboard(showToast=false){
@@ -272,6 +308,8 @@ async function renderConnections(){
       const savedPlaceholder=saved&&saved.configured?"Saved — leave empty to keep current":"Not saved";
       const credentialField=service.id==="qbittorrent"
         ?`<div class="credential-pair"><div class="field"><label for="username-${service.id}">WEB UI USERNAME</label><input id="username-${service.id}" autocomplete="username" placeholder="${savedPlaceholder}"></div><div class="field"><label for="secret-${service.id}">WEB UI PASSWORD</label><input id="secret-${service.id}" type="password" autocomplete="new-password" placeholder="${savedPlaceholder}"></div></div>`
+        :service.id==="truenas"
+          ?`<div class="credential-pair"><div class="field"><label for="username-${service.id}">USERNAME</label><input id="username-${service.id}" autocomplete="username" placeholder="${savedPlaceholder}"></div><div class="field"><label for="secret-${service.id}">API KEY</label><input id="secret-${service.id}" type="password" autocomplete="new-password" placeholder="${savedPlaceholder}"></div></div>`
         :`<div class="field"><label for="secret-${service.id}">API KEY</label><input id="secret-${service.id}" type="password" autocomplete="new-password" placeholder="${savedPlaceholder}"></div>`;
       return `<div class="connection-row" data-service-row="${service.id}"><div class="connection-name"><span class="service-logo ${service.className}">${service.logo}</span>${service.name}<small class="connection-state ${saved&&saved.configured?"configured":""}" id="connection-state-${service.id}">${saved&&saved.configured?"Saved encrypted":"Not configured"}</small></div><div class="field"><label for="url-${service.id}">SERVICE URL</label><input id="url-${service.id}" type="url" autocomplete="url" placeholder="${service.urlPlaceholder}"></div>${credentialField}<div class="connection-actions"><button class="small-action save-service" data-service="${service.id}">Save</button><button class="small-action test-service" data-service="${service.id}" ${saved&&saved.configured?"":"disabled"}>Test</button><button class="small-action deny clear-service" data-service="${service.id}" ${saved&&saved.configured?"":"disabled"}>Clear</button></div></div>`;
     }).join("");
@@ -711,9 +749,10 @@ async function saveServiceConnection(id){
   const service=services.find(item=>item.id===id);
   const row=document.querySelector(`[data-service-row="${id}"]`);
   const payload={url:row.querySelector(`#url-${id}`).value.trim()};
-  if(id==="qbittorrent"){
+  if(id==="qbittorrent"||id==="truenas"){
     payload.username=row.querySelector(`#username-${id}`).value;
-    payload.password=row.querySelector(`#secret-${id}`).value;
+    if(id==="qbittorrent")payload.password=row.querySelector(`#secret-${id}`).value;
+    else payload.secret=row.querySelector(`#secret-${id}`).value;
   }else{
     payload.secret=row.querySelector(`#secret-${id}`).value;
   }

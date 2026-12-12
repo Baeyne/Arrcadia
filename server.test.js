@@ -12,7 +12,50 @@ process.env.DATA_DIR = dataDir;
 process.env.ARRCADIA_MASTER_KEY = "ab".repeat(32);
 
 const { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections, server } = require("./server");
-after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+const originalWebSocket = global.WebSocket;
+const trueNASRequests = [];
+class FakeWebSocket extends EventTarget {
+  constructor(url) {
+    super();
+    this.url = url;
+    this.readyState = 0;
+    queueMicrotask(() => {
+      this.readyState = 1;
+      this.dispatchEvent(new Event("open"));
+    });
+  }
+
+  send(serialized) {
+    const request = JSON.parse(serialized);
+    trueNASRequests.push(request);
+    let result;
+    if (request.method === "auth.login_ex") {
+      assert.deepEqual(request.params, [{
+        mechanism: "API_KEY_PLAIN",
+        username: "storage-admin",
+        password: "truenas-api-key"
+      }]);
+      assert.equal(new URL(this.url).pathname, "/api/current");
+      result = { response_type: "SUCCESS" };
+    } else {
+      assert.equal(request.method, "filesystem.statfs");
+      assert.deepEqual(request.params, ["/mnt/MainStorage"]);
+      result = { total_bytes: 1000000000, free_bytes: 250000000, avail_bytes: 200000000 };
+    }
+    queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
+      data: JSON.stringify({ id: request.id, result })
+    })));
+  }
+
+  close() {
+    this.readyState = 3;
+  }
+}
+global.WebSocket = FakeWebSocket;
+after(() => {
+  global.WebSocket = originalWebSocket;
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
 const sonarrDeletedFiles = [];
 const sonarrCommands = [];
 const credentials = {
@@ -20,7 +63,8 @@ const credentials = {
   radarr: { url: "http://radarr.test:7878", credentials: { secret: "radarr-secret" } },
   seerr: { url: "http://seerr.test:5055", credentials: { secret: "seerr-secret" } },
   sabnzbd: { url: "http://sabnzbd.test:8080", credentials: { secret: "sabnzbd-secret" } },
-  qbittorrent: { url: "http://qbittorrent.test:8081", credentials: { username: "qbit-user", password: "qbit-password" } }
+  qbittorrent: { url: "http://qbittorrent.test:8081", credentials: { username: "qbit-user", password: "qbit-password" } },
+  truenas: { url: "https://truenas.test", credentials: { username: "storage-admin", secret: "truenas-api-key" } }
 };
 
 function jsonResponse(value) {
@@ -207,6 +251,14 @@ test("dashboard aggregates live service data without returning credentials", asy
 
   const dashboard = await loadDashboard();
   assert.equal(dashboard.services.every((service) => service.ok), true);
+  assert.deepEqual(dashboard.storage, {
+    pool: "MainStorage",
+    totalBytes: 1000000000,
+    usedBytes: 750000000,
+    availableBytes: 200000000,
+    usedPercent: 75
+  });
+  assert.deepEqual(trueNASRequests.map(request => request.method), ["auth.login_ex", "filesystem.statfs"]);
   assert.deepEqual(dashboard.library.map((item) => item.title), ["Under the Dome", "Live Movie", "Local Poster Fallback"]);
   assert.equal(dashboard.library[0].posterUrl, "/api/library/sonarr/1/poster");
   assert.equal(dashboard.library[0].overview, "A series overview.");
@@ -270,7 +322,7 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(tmdbPosterResponse.headers["Content-Type"], "image/jpeg");
   assert.deepEqual(tmdbPosterResponse.body, Buffer.from([255, 216, 255]));
   const serializedDashboard = JSON.stringify(dashboard);
-  for (const secret of ["sonarr-secret", "radarr-secret", "seerr-secret", "sabnzbd-secret", "qbit-password"]) {
+  for (const secret of ["sonarr-secret", "radarr-secret", "seerr-secret", "sabnzbd-secret", "qbit-password", "truenas-api-key"]) {
     assert.equal(serializedDashboard.includes(secret), false);
   }
 
@@ -362,10 +414,28 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   assert.equal(moderatorLogin.status, 200);
   assert.equal(viewerLogin.status, 200);
 
+  const savedTrueNAS = await request("/api/services/truenas", {
+    method: "PUT",
+    cookie: adminCookie,
+    body: { url: "https://truenas.test", username: "storage-admin", secret: "truenas-api-key" }
+  });
+  assert.equal(savedTrueNAS.status, 200);
+  const publicServices = await request("/api/services", { cookie: adminCookie });
+  const publicTrueNAS = publicServices.result.services.find((service) => service.id === "truenas");
+  assert.equal(publicTrueNAS.configured, true);
+  assert.equal(JSON.stringify(publicTrueNAS).includes("truenas-api-key"), false);
+
   const adminDashboard = await request("/api/dashboard", { cookie: adminCookie });
   assert.equal(adminDashboard.status, 200);
   assert.equal(adminDashboard.result.requests[0].requester, "viewer");
   assert.ok(adminDashboard.result.services[0].url);
+  assert.deepEqual(adminDashboard.result.storage, {
+    pool: "MainStorage",
+    totalBytes: 1000000000,
+    usedBytes: 750000000,
+    availableBytes: 200000000,
+    usedPercent: 75
+  });
   const adminDownloads = await request("/api/downloads", { cookie: adminCookie });
   assert.equal(adminDownloads.status, 200);
   assert.equal(adminDownloads.result.summary.downloadSpeed, 1501024);
@@ -378,6 +448,9 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   assert.equal(JSON.stringify(moderatorDownloads.result).includes("sabnzbd.test"), false);
   for (const dashboard of [moderatorDashboard.result, viewerDashboard.result]) {
     assert.equal("requester" in dashboard.requests[0], false);
+    assert.deepEqual(dashboard.storage, adminDashboard.result.storage);
+    assert.equal(JSON.stringify(dashboard).includes("truenas.test"), false);
+    assert.equal(JSON.stringify(dashboard).includes("truenas-api-key"), false);
     for (const service of dashboard.services) {
       assert.deepEqual(Object.keys(service).sort(), ["configured", "id", "name", "ok"]);
       assert.equal(service.configured, true);

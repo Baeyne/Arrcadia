@@ -26,6 +26,11 @@
 .service-data{display:block;color:#aab19f;margin-top:8px;font-size:9px;line-height:1.45}
 @media(max-width:720px){.auth-card{padding:21px}.connection-row{grid-template-columns:1fr 1fr;gap:10px}.connection-name{grid-column:1/-1;grid-row:auto;padding:0}.connection-actions{grid-column:1/-1;justify-content:flex-start}.credential-pair{grid-template-columns:1fr}.settings-actions{margin-top:8px}}
 .admin-only[hidden]{display:none!important}
+.storage-meter{height:5px;margin-top:8px;overflow:hidden;border-radius:4px;background:#30352c}
+.storage-meter[hidden]{display:none}
+.storage-meter i{display:block;width:0;height:100%;border-radius:4px;background:var(--green);transition:width .25s ease}
+.storage-bottom #storage-available{display:block;margin-top:4px;color:var(--muted);font-size:10px}
+.truenas{background:#23415b;color:#9bc9ff}
 .app-version{display:block;color:var(--muted);font:10px var(--mono);padding:10px 12px 0}
 .request-counts{display:flex;align-items:center;gap:9px;color:#aeb5a5;font-size:10px}
 .request-counts b{color:#e9ebe4;font-size:12px}
