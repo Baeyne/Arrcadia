@@ -237,6 +237,7 @@ async function renderConnections(){
   }
 }
 let settingsTab="connections";
+let libraryDefaultsLoad=0;
 function renderSettingsTab(tab=settingsTab){
   if(!isAdmin()&&["connections","users","library-defaults"].includes(tab))tab="general";
   settingsTab=tab;
@@ -254,14 +255,15 @@ function renderSettingsTab(tab=settingsTab){
 }
 async function renderLibraryDefaults(){
   const list=document.getElementById("library-defaults-list");
-  list.innerHTML=`<div class="empty-state">Loading Sonarr and Radarr options…</div>`;
-  const results=await Promise.all(["sonarr","radarr"].map(async serviceId=>{
-    try{return {serviceId,options:await apiRequest(`/api/library/${serviceId}/defaults`)}}
-    catch(error){return {serviceId,error:error.message}}
-  }));
-  list.innerHTML=results.map(({serviceId,options,error})=>{
-    const name=serviceId==="sonarr"?"Sonarr":"Radarr";
-    if(error)return `<section class="library-default-card"><div><h3>${name}</h3><p class="service-error">${escapeHtml(error)}</p></div></section>`;
+  const loadId=++libraryDefaultsLoad;
+  const serviceIds=["sonarr","radarr"];
+  const serviceName=serviceId=>serviceId==="sonarr"?"Sonarr":"Radarr";
+  const renderCard=(serviceId,options,error)=>{
+    const name=serviceName(serviceId);
+    if(error)return `<section class="library-default-card"><div><h3>${name}</h3><p class="service-error">${escapeHtml(error)}</p><button class="small-action" data-library-default-retry>Retry</button></div></section>`;
+    if(!options||!Array.isArray(options.rootFolders)||!Array.isArray(options.qualityProfiles)){
+      return `<section class="library-default-card"><div><h3>${name}</h3><p class="service-error">Arrcadia returned invalid ${name} options.</p><button class="small-action" data-library-default-retry>Retry</button></div></section>`;
+    }
     const defaults=options.defaults;
     const rootOptions=options.rootFolders.map(folder=>`<option value="${escapeHtml(folder.path)}" ${defaults&&defaults.rootFolderPath===folder.path?"selected":""}>${escapeHtml(folder.path)}</option>`).join("");
     const profileOptions=options.qualityProfiles.map(profile=>`<option value="${profile.id}" ${defaults&&defaults.qualityProfileId===profile.id?"selected":""}>${escapeHtml(profile.name)}</option>`).join("");
@@ -274,7 +276,25 @@ async function renderLibraryDefaults(){
       </div>
       <div class="library-default-actions"><span data-default-message role="status"></span><button class="small-action" data-library-default-save ${hasOptions?"":"disabled"}>Save defaults</button><button class="small-action deny" data-library-default-clear ${defaults?"":"disabled"}>Clear</button></div>
     </section>`;
-  }).join("");
+  };
+  list.innerHTML=serviceIds.map(serviceId=>`<section class="library-default-card" data-library-default-loading="${serviceId}"><div><h3>${serviceName(serviceId)}</h3><p class="empty-state">Loading options…</p></div></section>`).join("");
+  await Promise.all(serviceIds.map(async serviceId=>{
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),15000);
+    let card;
+    try{
+      const options=await apiRequest(`/api/library/${serviceId}/defaults`,{signal:controller.signal});
+      card=renderCard(serviceId,options);
+    }catch(error){
+      card=renderCard(serviceId,null,error.message);
+    }finally{
+      clearTimeout(timeout);
+    }
+    if(loadId===libraryDefaultsLoad){
+      const loadingCard=list.querySelector(`[data-library-default-loading="${serviceId}"]`);
+      if(loadingCard)loadingCard.outerHTML=card;
+    }
+  }));
 }
 async function saveLibraryDefaults(card){
   const serviceId=card.dataset.libraryDefaultService;
@@ -570,10 +590,13 @@ async function apiRequest(url,options={}){
       headers:{"Content-Type":"application/json",...(options.headers||{})}
     });
   }catch{
+    if(options.signal&&options.signal.aborted)throw new Error("Arrcadia did not respond in time. Check that the backend and services are reachable.");
     throw new Error("Cannot reach Arrcadia backend.");
   }
   let result={};
-  try{result=await response.json()}catch{}
+  try{result=await response.json()}catch{
+    if(options.signal&&options.signal.aborted)throw new Error("Arrcadia did not respond in time. Check that the backend and services are reachable.");
+  }
   if(response.status===401){
     showAuth("login","Your session expired. Please sign in again.");
     throw new Error("Please sign in again.");
@@ -698,6 +721,8 @@ document.addEventListener("click",event=>{
   if(defaultSave){saveLibraryDefaults(defaultSave.closest("[data-library-default-service]"));return}
   const defaultClear=event.target.closest("[data-library-default-clear]");
   if(defaultClear){clearLibraryDefaults(defaultClear.closest("[data-library-default-service]"));return}
+  const defaultRetry=event.target.closest("[data-library-default-retry]");
+  if(defaultRetry){renderLibraryDefaults();return}
   const userSave=event.target.closest("[data-user-save]");
   if(userSave){saveUser(userSave.closest("[data-user-entry]"));return}
   const userDelete=event.target.closest("[data-user-delete]");
