@@ -19,6 +19,8 @@ let libraryFilter = "all";
 let downloadFilter = "all";
 let toastTimer;
 let dashboardRefreshTimer;
+let downloadsRefreshTimer=null;
+let downloadsRefreshInFlight=false;
 const titleCollator = new Intl.Collator(undefined,{sensitivity:"base",numeric:true});
 
 function isAdmin(){return currentUser&&currentUser.role==="admin"}
@@ -214,6 +216,53 @@ async function refreshDashboard(showToast=false){
     if(showToast)toast(`Could not refresh dashboard: ${error.message}`);
     else console.error("Could not load dashboard data:",error.message);
   }finally{buttons.forEach(button=>button.disabled=false);}
+}
+async function refreshDownloads(){
+  if(downloadsRefreshInFlight)return;
+  downloadsRefreshInFlight=true;
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),15000);
+  try{
+    const snapshot=await apiRequest("/api/downloads",{signal:controller.signal});
+    downloads.splice(0,downloads.length,...snapshot.downloads);
+    dashboardSummary={...dashboardSummary,...snapshot.summary};
+    snapshot.services.forEach(updated=>{
+      const state=serviceHealth.find(item=>item.id===updated.id);
+      if(!state)return;
+      state.ok=updated.ok;
+      if(isAdmin()){
+        state.configured=updated.configured;
+        state.url=updated.url;
+        state.latencyMs=updated.latencyMs;
+        if(updated.error)state.error=updated.error;
+        else delete state.error;
+      }
+    });
+    renderDownloads();
+    const updatedAt=new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit",second:"2-digit"}).format(new Date());
+    document.getElementById("downloads-refresh-status").textContent=`Updated ${updatedAt} · Auto-refresh every 2 seconds`;
+  }catch(error){
+    document.getElementById("downloads-refresh-status").textContent=`Refresh failed: ${error.message}. Retrying in 2 seconds.`;
+  }finally{
+    clearTimeout(timeout);
+    downloadsRefreshInFlight=false;
+  }
+}
+function stopDownloadsRefresh(){
+  if(downloadsRefreshTimer!==null){
+    clearTimeout(downloadsRefreshTimer);
+    downloadsRefreshTimer=null;
+  }
+}
+function scheduleDownloadsRefresh(delay=0){
+  stopDownloadsRefresh();
+  const downloadsView=document.getElementById("view-downloads");
+  if(!currentUser||document.hidden||document.getElementById("app-shell").hidden||!downloadsView.classList.contains("active"))return;
+  downloadsRefreshTimer=setTimeout(async()=>{
+    downloadsRefreshTimer=null;
+    await refreshDownloads();
+    scheduleDownloadsRefresh(2000);
+  },delay);
 }
 async function renderConnections(){
   const form=document.getElementById("connection-form");
@@ -618,6 +667,7 @@ function showAuth(mode,message=""){
     clearInterval(dashboardRefreshTimer);
     dashboardRefreshTimer=null;
   }
+  stopDownloadsRefresh();
   screen.hidden=false;
   document.getElementById("app-shell").hidden=true;
   form.hidden=unavailable;
@@ -708,6 +758,8 @@ function showView(name){
   const title={overview:"Overview",requests:"Requests",library:"Library",downloads:"Downloads",services:"Services",settings:"Settings"}[name]||"Overview";
   document.getElementById("page-name").textContent=title;
   if(name==="settings")renderSettingsTab();
+  if(name==="downloads")scheduleDownloadsRefresh();
+  else stopDownloadsRefresh();
   window.scrollTo({top:0,behavior:"smooth"});
 }
 document.addEventListener("click",event=>{
@@ -829,6 +881,7 @@ document.getElementById("global-search").addEventListener("input",event=>{
   results.innerHTML=matches.map(r=>`<div class="search-result" data-view="${r.view}"><span class="service-logo ${r.className}">${r.logo}</span>${escapeHtml(r.label)}<span style="margin-left:auto;color:#7e8578">${escapeHtml(r.detail)}</span></div>`).join("")||`<div class="empty-state">No results found.</div>`;
 });
 document.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();document.getElementById("search-dialog").showModal();document.getElementById("global-search").focus()}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopDownloadsRefresh();else scheduleDownloadsRefresh()});
 document.getElementById("manage-services").addEventListener("click",()=>showView("services"));
 document.getElementById("add-service").addEventListener("click",()=>{showView("settings");toast("Choose a service below to add its connection details.")});
 document.getElementById("add-library-item").addEventListener("click",()=>{

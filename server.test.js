@@ -371,8 +371,16 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   assert.equal(adminDashboard.status, 200);
   assert.equal(adminDashboard.result.requests[0].requester, "viewer");
   assert.ok(adminDashboard.result.services[0].url);
+  const adminDownloads = await request("/api/downloads", { cookie: adminCookie });
+  assert.equal(adminDownloads.status, 200);
+  assert.equal(adminDownloads.result.summary.downloadSpeed, 1501024);
+  assert.equal(adminDownloads.result.downloads[0].title, "Under the Dome");
+  assert.ok(adminDownloads.result.services.find((service) => service.id === "sabnzbd").url);
   const moderatorDashboard = await request("/api/dashboard", { cookie: moderatorLogin.cookie });
   const viewerDashboard = await request("/api/dashboard", { cookie: viewerLogin.cookie });
+  const moderatorDownloads = await request("/api/downloads", { cookie: moderatorLogin.cookie });
+  assert.deepEqual(Object.keys(moderatorDownloads.result.services[0]).sort(), ["configured", "id", "name", "ok"]);
+  assert.equal(JSON.stringify(moderatorDownloads.result).includes("sabnzbd.test"), false);
   for (const dashboard of [moderatorDashboard.result, viewerDashboard.result]) {
     assert.equal("requester" in dashboard.requests[0], false);
     for (const service of dashboard.services) {

@@ -28,6 +28,7 @@ const staticFiles = new Set(["index.html", "styles.css", "app.js"]);
 const sessions = new Map();
 const loginAttempts = new Map();
 const requestMetadataCache = new Map();
+let downloadMetadata = { library: [], requests: [] };
 
 function getMasterKey() {
   const keyFile = process.env.ARRCADIA_MASTER_KEY_FILE || "";
@@ -1045,6 +1046,10 @@ async function loadDashboard() {
     byId.seerr.data.requests = requests;
     delete byId.seerr.data.rawRequests;
   }
+  downloadMetadata = {
+    library: library.map(({ title, aliases, kind, posterUrl, year }) => ({ title, aliases, kind, posterUrl, year })),
+    requests: requests.map(({ title, aliases, kind, posterUrl, year }) => ({ title, aliases, kind, posterUrl, year }))
+  };
   const rawDownloads = [
     ...(byId.sabnzbd.data && byId.sabnzbd.data.downloads || []),
     ...(byId.qbittorrent.data && byId.qbittorrent.data.downloads || [])
@@ -1065,6 +1070,39 @@ async function loadDashboard() {
         (byId.qbittorrent.data && byId.qbittorrent.data.downloads.filter((item) => item.progress === 100).length || 0),
       requestCount: requests.length
     }
+  };
+}
+
+async function loadDownloads(user) {
+  const connections = readConnections();
+  const services = await Promise.all(["sabnzbd", "qbittorrent"].map((id) => loadServiceData(id, connections[id])));
+  const byId = Object.fromEntries(services.map((service) => [service.id, service]));
+  const rawDownloads = [
+    ...(byId.sabnzbd.data && byId.sabnzbd.data.downloads || []),
+    ...(byId.qbittorrent.data && byId.qbittorrent.data.downloads || [])
+  ];
+  const completedDownloads = (byId.sabnzbd.data && byId.sabnzbd.data.completedCount || 0) +
+    (byId.qbittorrent.data && byId.qbittorrent.data.downloads.filter((item) => item.progress === 100).length || 0);
+  return {
+    downloads: enrichDownloads(rawDownloads, downloadMetadata.library, downloadMetadata.requests),
+    summary: {
+      activeDownloads: (byId.sabnzbd.data && byId.sabnzbd.data.activeCount || 0) +
+        (byId.qbittorrent.data && byId.qbittorrent.data.activeCount || 0),
+      downloadSpeed: (byId.sabnzbd.data && byId.sabnzbd.data.speed || 0) +
+        (byId.qbittorrent.data && byId.qbittorrent.data.speed || 0),
+      completedDownloads
+    },
+    services: services.map((service) => user.role === "admin"
+      ? {
+        id: service.id,
+        name: service.name,
+        configured: service.configured,
+        ok: service.ok,
+        url: service.url,
+        latencyMs: service.latencyMs,
+        error: service.error
+      }
+      : { id: service.id, name: service.name, configured: true, ok: Boolean(service.ok) })
   };
 }
 
@@ -1319,6 +1357,10 @@ async function handleApi(request, response, url) {
 
   if (pathname === "/api/dashboard" && request.method === "GET") {
     return sendJson(response, 200, dashboardForUser(await loadDashboard(), user));
+  }
+
+  if (pathname === "/api/downloads" && request.method === "GET") {
+    return sendJson(response, 200, await loadDownloads(user));
   }
 
   if (pathname === "/api/account/password" && request.method === "PUT") {

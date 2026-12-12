@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=1.0.1">
+    <link rel="stylesheet" href="styles.css?v=1.0.2">
   </head>
   <body>
     <section class="auth-screen" id="auth-screen" hidden aria-live="polite">
@@ -108,7 +108,7 @@
           </section>
 
           <section class="view" id="view-downloads">
-            <div class="page-title-row"><div><div class="eyebrow">SABNZBD + QBITTORRENT</div><h1>Downloads</h1><p class="welcome-copy">Live queue and recent download status.</p></div><button class="button button-secondary" data-refresh-dashboard>↻ Refresh</button></div>
+            <div class="page-title-row"><div><div class="eyebrow">SABNZBD + QBITTORRENT</div><h1>Downloads</h1><p class="welcome-copy">Queue and speed update every 2 seconds while this screen is open.</p><small class="demo-note" id="downloads-refresh-status">Waiting for live download data…</small></div><button class="button button-secondary" data-refresh-dashboard>↻ Refresh</button></div>
             <div class="stat-grid compact-stats"><article class="stat-card"><div class="stat-head"><span>ACTIVE</span><span class="stat-icon purple">⇩</span></div><div class="stat-number" id="downloads-active-count">—</div><div class="stat-foot">Across configured download clients</div></article><article class="stat-card"><div class="stat-head"><span>DOWNLOAD SPEED</span><span class="stat-icon green">↘</span></div><div class="stat-number" id="downloads-speed">—</div><div class="stat-foot">Combined current speed</div></article><article class="stat-card"><div class="stat-head"><span>COMPLETED IN RESULTS</span><span class="stat-icon amber">✓</span></div><div class="stat-number" id="downloads-completed-count">—</div><div class="stat-foot">Reported by connected download clients</div></article></div>
             <section class="panel downloads-panel full-downloads"><div class="panel-heading"><div><div class="eyebrow">ACTIVE + RECENT</div><h2>Queue</h2></div><div class="filter-tabs compact-tabs"><button class="filter-tab active" data-download-filter="all">All clients</button><button class="filter-tab" data-download-filter="SABnzbd">SABnzbd</button><button class="filter-tab" data-download-filter="qBittorrent">qBittorrent</button></div></div><div class="download-table" id="full-download-table"></div></section>
           </section>
@@ -199,6 +199,6 @@
       </div>
     </dialog>
     <div class="toast" id="toast" role="status"></div>
-    <script src="app.js?v=1.0.1"></script>
+    <script src="app.js?v=1.0.2"></script>
   </body>
 </html>

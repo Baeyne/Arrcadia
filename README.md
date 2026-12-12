@@ -30,6 +30,8 @@ The dashboard version appears at the bottom of the sidebar. For each pushed
 release, increment the `v` query parameter on both frontend assets in
 `index.html`; the JavaScript uses its own URL to display the version and the
 versioned URLs prevent browsers from reusing stale cached assets.
+The Downloads screen polls SABnzbd and qBittorrent every two seconds while it is
+open, and pauses polling when the screen is closed or the browser tab is hidden.
 
 ### Prepare TrueNAS storage
 
