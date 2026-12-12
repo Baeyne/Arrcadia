@@ -66,8 +66,9 @@ grant UID 1000 read/write access to the `data` directory and read access to
    TrueNAS exposes it on host port 30090.
 5. On first visit, create the Admin username and a password of at least 14
    characters. Then open **Settings → Connections**, enter each service's URL
-   and credentials, save, and use **Test**. Admins can add dashboard accounts
-   in **Settings → Users & access**.
+   and credentials, save, and use **Test**. Set Sonarr/Radarr Moderator limits
+   in **Settings → Library defaults**. Admins can add dashboard accounts in
+   **Settings → Users & access**.
 
 Existing single-password installs are migrated on first sign-in: use the
 username `admin` and your existing password. No account data or service
@@ -91,11 +92,16 @@ guide for the Custom App YAML screen and host-path storage configuration.
   eight hours. Admins manage accounts and roles in **Settings → Users & access**.
 - Admins have full access, including service connections and requester names.
   Moderators can approve or decline pending Seerr requests and add or remove
-  media in Sonarr/Radarr. Viewers have read-only dashboard access. Requester
-  identities are not sent to Moderator or Viewer sessions.
-- Removing a library item from Arrcadia also removes it from Sonarr/Radarr and
-  permanently deletes its media files. The dashboard requires an explicit
-  confirmation before sending that action.
+  media in Sonarr/Radarr. Admins set the Root Folder and Quality Profile
+  defaults that constrain Moderator additions; Moderators cannot add media
+  until those defaults are configured. Viewers have read-only dashboard access.
+  Requester identities and service connection details are not sent to
+  Moderator or Viewer sessions.
+- Removing a Radarr movie permanently deletes its files and removes the movie
+  from Radarr. Sonarr file management lets Admins and Moderators delete files
+  for a whole series, a season, or an episode while keeping the series
+  monitored. They can separately ask Sonarr to search again at the same scope.
+  Arrcadia asks for confirmation before deleting files.
 - Service credentials are encrypted with AES-256-GCM before being written to
   the app data directory. The encryption key is mounted from a separate
   read-only host file and is never returned to the browser.

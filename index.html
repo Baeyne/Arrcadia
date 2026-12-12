@@ -122,6 +122,7 @@
             <div class="page-title-row"><div><div class="eyebrow">PREFERENCES</div><h1>Settings</h1><p class="welcome-copy">Manage connected services, accounts, and your dashboard.</p></div></div>
             <div class="settings-layout"><div class="settings-nav" role="tablist" aria-label="Settings">
               <button class="settings-tab active admin-only" data-settings-tab="connections" role="tab">Connections</button>
+              <button class="settings-tab admin-only" data-settings-tab="library-defaults" role="tab">Library defaults</button>
               <button class="settings-tab" data-settings-tab="general" role="tab">General</button>
               <button class="settings-tab admin-only" data-settings-tab="users" role="tab">Users &amp; access</button>
               <button class="settings-tab" data-settings-tab="about" role="tab">About</button>
@@ -131,6 +132,11 @@
                   <div class="settings-section-head"><div><h2>Service connections</h2><p>Credentials are encrypted and stored by the Arrcadia backend. Use the service's internal URL reachable from the Docker container.</p></div><span class="demo-badge"><span></span> SERVER-ENCRYPTED</span></div>
                   <div class="security-note"><span>◇</span><span><b>Credentials stay on your server</b><small>API keys and passwords are encrypted at rest. Back up the private master-key file together with the app data; without it, saved credentials cannot be recovered.</small></span></div>
                   <div id="connection-form"></div><div class="settings-actions"><span id="settings-message">Loading service connections…</span></div>
+                </section>
+                <section class="settings-pane" data-settings-pane="library-defaults" hidden>
+                  <div class="settings-section-head"><div><h2>Moderator library defaults</h2><p>Moderators can only add media to the Root Folder and Quality Profile selected here. Admins can choose any available option.</p></div></div>
+                  <div id="library-defaults-list" class="library-defaults-list"><div class="empty-state">Loading Sonarr and Radarr options…</div></div>
+                  <div id="library-defaults-message" class="settings-actions" role="status"></div>
                 </section>
                 <section class="settings-pane" data-settings-pane="general" hidden>
                   <div class="settings-section-head"><div><h2>Your account</h2><p>Update your dashboard sign-in password.</p></div></div>
@@ -144,7 +150,7 @@
                 </section>
                 <section class="settings-pane" data-settings-pane="users" hidden>
                   <div class="settings-section-head"><div><h2>Users &amp; access</h2><p>Create dashboard accounts and choose what each person can do.</p></div></div>
-                  <div class="role-summary"><span><b>Admin</b>Full access, including accounts and service connections.</span><span><b>Moderator</b>Manage requests and add/remove library media.</span><span><b>Viewer</b>Read-only dashboard access; requester identities are hidden.</span></div>
+                  <div class="role-summary"><span><b>Admin</b>Full access, including accounts and service connections.</span><span><b>Moderator</b>Manage requests and library media; additions use Admin-selected defaults.</span><span><b>Viewer</b>Read-only dashboard access; requester names and service addresses are hidden.</span></div>
                   <form id="user-create-form" class="user-create-form">
                     <label class="field"><span>USERNAME</span><input id="new-user-username" autocomplete="off" minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" required></label>
                     <label class="field"><span>DISPLAY NAME</span><input id="new-user-display-name" autocomplete="off" maxlength="50" placeholder="Optional"></label>
@@ -178,6 +184,17 @@
           <div class="field" id="library-language-field"><label for="library-language-profile">LANGUAGE PROFILE</label><select id="library-language-profile"></select></div>
           <button class="button button-primary" id="library-add-submit" type="button" disabled>Add selected title</button>
         </div>
+      </div>
+    </dialog>
+    <dialog id="series-manage-dialog" class="library-add-dialog series-manage-dialog">
+      <div class="library-add-card">
+        <div class="dialog-heading"><div><div class="eyebrow">SONARR SERIES</div><h2 id="series-manager-title">Manage series</h2></div><button class="icon-button" id="close-series-manager" type="button" aria-label="Close">×</button></div>
+        <p id="series-manager-message" class="library-add-message" role="status">Loading episodes…</p>
+        <label class="field"><span>SELECT SCOPE</span><select id="series-scope-select"><option value="series">Whole series</option><option value="season">Season</option><option value="episode">Single episode</option></select></label>
+        <label class="field" id="series-season-field" hidden><span>SEASON</span><select id="series-season-select"></select></label>
+        <label class="field" id="series-episode-field" hidden><span>EPISODE</span><select id="series-episode-select"></select></label>
+        <p class="series-file-note">Deleting removes the selected episode files permanently; the Sonarr series remains monitored. If episodes share one file, deleting it removes all episodes in that file.</p>
+        <div class="series-manage-actions"><button class="small-action deny" id="series-delete-files" type="button" disabled>Delete selected files</button><button class="button button-secondary" id="series-search-again" type="button" disabled>Search again</button></div>
       </div>
     </dialog>
     <div class="toast" id="toast" role="status"></div>

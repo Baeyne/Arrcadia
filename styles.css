@@ -77,3 +77,18 @@
 .about-card a{color:var(--green)}
 @media(max-width:900px){.user-entry{grid-template-columns:1fr 1fr}.user-entry-actions{grid-column:1/-1}.full-request-list .request-row{grid-template-columns:40px minmax(0,1fr) auto auto}.full-request-list .request-user{display:none}}
 @media(max-width:720px){.library-title-actions{align-items:stretch;flex-direction:column}.library-title-actions .library-search{width:100%}.request-counts{flex-wrap:wrap}.role-summary{grid-template-columns:1fr}.user-create-form,.user-entry{grid-template-columns:1fr}.user-entry-actions{grid-column:auto}.library-add-options{grid-template-columns:1fr}.library-add-options #library-add-submit{grid-column:auto}.full-request-list .request-row{grid-template-columns:34px minmax(0,1fr) auto}.full-request-list .request-actions{grid-column:2/-1;justify-content:flex-end}}
+.library-defaults-list{display:grid;gap:12px;margin-top:14px}
+.library-default-card{display:grid;gap:12px;padding:14px;border:1px solid var(--border);border-radius:5px;background:#191c17}
+.library-default-card h3{margin:0 0 5px;font:700 14px var(--display)}
+.library-default-card p{margin:0;color:#92988c;font-size:10px;line-height:1.5}
+.library-default-fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.library-default-fields select{width:100%;border:1px solid #34392e;border-radius:4px;background:#12140f;color:var(--text);padding:9px}
+.library-default-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.library-default-actions [data-default-message]{flex:1;color:#aab19f;font-size:10px}
+.library-default-actions button:disabled{opacity:.45;cursor:not-allowed}
+.series-manage-dialog .library-add-card>.field[hidden]{display:none}
+.series-file-note{margin:0;color:#92988c;font-size:10px;line-height:1.5}
+.series-manage-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.series-manage-actions button:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:720px){.library-default-fields{grid-template-columns:1fr}.series-manage-actions{justify-content:stretch}.series-manage-actions button{flex:1}}
+.admin-only[hidden]{display:none!important}

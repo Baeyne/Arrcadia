@@ -13,6 +13,8 @@ process.env.ARRCADIA_MASTER_KEY = "ab".repeat(32);
 
 const { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections, server } = require("./server");
 after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+const sonarrDeletedFiles = [];
+const sonarrCommands = [];
 const credentials = {
   sonarr: { url: "http://sonarr.test:8989", credentials: { secret: "sonarr-secret" } },
   radarr: { url: "http://radarr.test:7878", credentials: { secret: "radarr-secret" } },
@@ -36,6 +38,22 @@ async function fakeServiceFetch(input, options = {}) {
   }
   if (url.hostname === "sonarr.test") {
     assert.equal(url.searchParams.get("apikey"), "sonarr-secret");
+    if (url.pathname === "/api/v3/episode") {
+      return jsonResponse([
+        { id: 101, seriesId: 1, seasonNumber: 1, episodeNumber: 1, title: "Pilot", episodeFileId: 501, hasFile: true, monitored: true },
+        { id: 102, seriesId: 1, seasonNumber: 1, episodeNumber: 2, title: "Episode 2", episodeFileId: 502, hasFile: true, monitored: true },
+        { id: 103, seriesId: 1, seasonNumber: 2, episodeNumber: 1, title: "Season 2 premiere", episodeFileId: 503, hasFile: true, monitored: true },
+        { id: 104, seriesId: 1, seasonNumber: 2, episodeNumber: 2, title: "Missing episode", episodeFileId: 0, hasFile: false, monitored: true }
+      ]);
+    }
+    if (/\/api\/v3\/episodefile\/\d+$/.test(url.pathname) && options.method === "DELETE") {
+      sonarrDeletedFiles.push(Number(url.pathname.split("/").pop()));
+      return new Response(null, { status: 200 });
+    }
+    if (url.pathname === "/api/v3/command" && options.method === "POST") {
+      sonarrCommands.push(JSON.parse(options.body));
+      return jsonResponse({ id: sonarrCommands.length });
+    }
     if (url.pathname === "/MediaCover/1/poster.jpg") {
       return new Response(Buffer.from([255, 216, 255]), {
         headers: { "Content-Type": "image/jpeg", "Content-Length": "3" }
@@ -274,6 +292,8 @@ test("dashboard aggregates live service data without returning credentials", asy
 test("accounts enforce roles, redact requester identities, and authorize media actions", async (t) => {
   const originalFetch = global.fetch;
   global.fetch = fakeServiceFetch;
+  sonarrDeletedFiles.length = 0;
+  sonarrCommands.length = 0;
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
     global.fetch = originalFetch;
@@ -338,11 +358,15 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   const adminDashboard = await request("/api/dashboard", { cookie: adminCookie });
   assert.equal(adminDashboard.status, 200);
   assert.equal(adminDashboard.result.requests[0].requester, "viewer");
+  assert.ok(adminDashboard.result.services[0].url);
   const moderatorDashboard = await request("/api/dashboard", { cookie: moderatorLogin.cookie });
   const viewerDashboard = await request("/api/dashboard", { cookie: viewerLogin.cookie });
   for (const dashboard of [moderatorDashboard.result, viewerDashboard.result]) {
     assert.equal("requester" in dashboard.requests[0], false);
-    assert.equal("requester" in dashboard.services.find((item) => item.id === "seerr").data.requests[0], false);
+    for (const service of dashboard.services) {
+      assert.deepEqual(Object.keys(service).sort(), ["configured", "id", "name", "ok"]);
+      assert.equal(service.configured, true);
+    }
   }
   assert.equal((await request("/api/services", { cookie: moderatorLogin.cookie })).status, 403);
   assert.equal((await request("/api/requests/3/approve", {
@@ -355,6 +379,12 @@ test("accounts enforce roles, redact requester identities, and authorize media a
     cookie: viewerLogin.cookie,
     body: { deleteFiles: true }
   })).status, 403);
+  assert.equal((await request("/api/library/sonarr/defaults", {
+    method: "PUT",
+    cookie: moderatorLogin.cookie,
+    body: { rootFolderPath: "/series", qualityProfileId: 1 }
+  })).status, 403);
+  assert.equal((await request("/api/library/sonarr/defaults", { cookie: viewerLogin.cookie })).status, 403);
 
   assert.equal((await request("/api/requests/3/approve", {
     method: "POST",
@@ -366,11 +396,40 @@ test("accounts enforce roles, redact requester identities, and authorize media a
     cookie: moderatorLogin.cookie,
     body: { confirm: true }
   })).status, 200);
+  assert.equal((await request("/api/library/sonarr/options", { cookie: moderatorLogin.cookie })).status, 409);
+  const sonarrDefaults = await request("/api/library/sonarr/defaults", {
+    method: "PUT",
+    cookie: adminCookie,
+    body: { rootFolderPath: "/series", qualityProfileId: 1 }
+  });
+  assert.equal(sonarrDefaults.status, 200);
+  assert.deepEqual((await request("/api/library/sonarr/defaults", { cookie: adminCookie })).result.defaults, {
+    rootFolderPath: "/series",
+    qualityProfileId: 1
+  });
+  const radarrDefaults = await request("/api/library/radarr/defaults", {
+    method: "PUT",
+    cookie: adminCookie,
+    body: { rootFolderPath: "/movies", qualityProfileId: 2 }
+  });
+  assert.equal(radarrDefaults.status, 200);
   const sonarrOptions = await request("/api/library/sonarr/options", { cookie: moderatorLogin.cookie });
   assert.equal(sonarrOptions.status, 200);
   assert.deepEqual(sonarrOptions.result.rootFolders, [{ path: "/series" }]);
+  assert.deepEqual(sonarrOptions.result.qualityProfiles, [{ id: 1, name: "HD" }]);
+  assert.equal(sonarrOptions.result.selectionLocked, true);
   const sonarrSearch = await request("/api/library/sonarr/search?term=Test", { cookie: moderatorLogin.cookie });
   assert.equal(sonarrSearch.result.results[0].title, "Test Series");
+  assert.equal((await request("/api/library/sonarr", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: { tvdbId: 123, rootFolderPath: "/wrong", qualityProfileId: 1, languageProfileId: 1 }
+  })).status, 403);
+  assert.equal((await request("/api/library/sonarr", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: { tvdbId: 123, rootFolderPath: "/series", qualityProfileId: 2, languageProfileId: 1 }
+  })).status, 403);
   const sonarrAdd = await request("/api/library/sonarr", {
     method: "POST",
     cookie: moderatorLogin.cookie,
@@ -378,15 +437,68 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   });
   assert.equal(sonarrAdd.status, 201);
   assert.equal(sonarrAdd.result.title, "Test Series");
-  const sonarrDelete = await request("/api/library/sonarr/1", {
+  const sonarrEpisodes = await request("/api/library/sonarr/1/episodes", { cookie: moderatorLogin.cookie });
+  assert.equal(sonarrEpisodes.status, 200);
+  assert.equal(sonarrEpisodes.result.episodes.length, 4);
+  const sonarrDelete = await request("/api/library/sonarr/1/files", {
+    method: "DELETE",
+    cookie: moderatorLogin.cookie,
+    body: { scope: "series", confirm: true }
+  });
+  assert.equal(sonarrDelete.status, 200);
+  assert.equal(sonarrDelete.result.deletedFiles, 3);
+  assert.deepEqual(sonarrDeletedFiles, [501, 502, 503]);
+  sonarrDeletedFiles.length = 0;
+  const seasonDelete = await request("/api/library/sonarr/1/files", {
+    method: "DELETE",
+    cookie: moderatorLogin.cookie,
+    body: { scope: "season", seasonNumber: 1, confirm: true }
+  });
+  assert.equal(seasonDelete.result.deletedFiles, 2);
+  assert.deepEqual(sonarrDeletedFiles, [501, 502]);
+  sonarrDeletedFiles.length = 0;
+  const episodeDelete = await request("/api/library/sonarr/1/files", {
+    method: "DELETE",
+    cookie: moderatorLogin.cookie,
+    body: { scope: "episode", episodeId: 103, confirm: true }
+  });
+  assert.equal(episodeDelete.result.deletedFiles, 1);
+  assert.deepEqual(sonarrDeletedFiles, [503]);
+  assert.equal((await request("/api/library/sonarr/1", {
     method: "DELETE",
     cookie: moderatorLogin.cookie,
     body: { deleteFiles: true }
+  })).status, 409);
+  const seriesSearch = await request("/api/library/sonarr/1/search", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: { scope: "series" }
   });
-  assert.equal(sonarrDelete.status, 200);
+  assert.equal(seriesSearch.result.command, "SeriesSearch");
+  const seasonSearch = await request("/api/library/sonarr/1/search", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: { scope: "season", seasonNumber: 2 }
+  });
+  assert.equal(seasonSearch.result.command, "SeasonSearch");
+  const episodeSearch = await request("/api/library/sonarr/1/search", {
+    method: "POST",
+    cookie: moderatorLogin.cookie,
+    body: { scope: "episode", episodeId: 102 }
+  });
+  assert.equal(episodeSearch.result.command, "EpisodeSearch");
+  assert.deepEqual(sonarrCommands, [
+    { name: "SeriesSearch", seriesId: 1 },
+    { name: "SeasonSearch", seriesId: 1, seasonNumber: 2 },
+    { name: "EpisodeSearch", episodeIds: [102] }
+  ]);
 
   const radarrOptions = await request("/api/library/radarr/options", { cookie: moderatorLogin.cookie });
   assert.equal(radarrOptions.status, 200);
+  assert.deepEqual(radarrOptions.result.rootFolders, [{ path: "/movies" }]);
+  assert.equal(radarrOptions.result.selectionLocked, true);
+  const adminRadarrOptions = await request("/api/library/radarr/options", { cookie: adminCookie });
+  assert.equal(adminRadarrOptions.result.selectionLocked, false);
   const radarrAdd = await request("/api/library/radarr", {
     method: "POST",
     cookie: moderatorLogin.cookie,
@@ -403,7 +515,12 @@ test("accounts enforce roles, redact requester identities, and authorize media a
     method: "DELETE",
     cookie: moderatorLogin.cookie,
     body: {}
-  })).status, 400);
+  })).status, 409);
+  assert.equal((await request("/api/library/radarr/defaults", {
+    method: "DELETE",
+    cookie: adminCookie
+  })).status, 200);
+  assert.equal((await request("/api/library/radarr/options", { cookie: moderatorLogin.cookie })).status, 409);
 
   const admin = userList.result.users.find((item) => item.role === "admin");
   assert.equal((await request(`/api/users/${admin.id}`, {

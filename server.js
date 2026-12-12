@@ -11,6 +11,7 @@ const root = __dirname;
 const dataDir = process.env.DATA_DIR || path.join(root, "data");
 const authFile = path.join(dataDir, "admin.json");
 const connectionsFile = path.join(dataDir, "connections.enc");
+const libraryDefaultsFile = path.join(dataDir, "library-defaults.json");
 const lockFile = path.join(dataDir, "setup.lock");
 const port = Number(process.env.PORT || 8787);
 const sessionLifetimeMs = 8 * 60 * 60 * 1000;
@@ -242,6 +243,21 @@ function writeConnections(connections) {
   fs.chmodSync(connectionsFile, 0o600);
 }
 
+function readLibraryDefaults() {
+  try { return JSON.parse(fs.readFileSync(libraryDefaultsFile, "utf8")); }
+  catch (error) {
+    if (error.code === "ENOENT") return {};
+    throw new Error("Unable to read library defaults.");
+  }
+}
+
+function writeLibraryDefaults(defaults) {
+  const temporary = `${libraryDefaultsFile}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(defaults), { mode: 0o600, flag: "wx" });
+  fs.renameSync(temporary, libraryDefaultsFile);
+  fs.chmodSync(libraryDefaultsFile, 0o600);
+}
+
 function validateServiceUrl(value) {
   if (typeof value !== "string" || value.length > 2048) throw new HttpError(400, "Enter a valid service URL.");
   let url;
@@ -423,7 +439,7 @@ async function searchLibrary(serviceId, entry, term) {
   return listFrom(result).map((item) => libraryCandidate(item, serviceId)).filter((item) => item.title);
 }
 
-async function addLibraryItem(serviceId, entry, body) {
+async function addLibraryItem(serviceId, entry, body, user) {
   const isSeries = serviceId === "sonarr";
   const mediaIdName = isSeries ? "tvdbId" : "tmdbId";
   const mediaId = Number(body[mediaIdName]);
@@ -432,6 +448,15 @@ async function addLibraryItem(serviceId, entry, body) {
   if (!Number.isSafeInteger(mediaId) || mediaId <= 0 ||
       !Number.isSafeInteger(qualityProfileId) || qualityProfileId <= 0) {
     throw new HttpError(400, "Choose a title and quality profile.");
+  }
+  if (user.role === "moderator") {
+    const defaults = readLibraryDefaults()[serviceId];
+    if (!defaults) {
+      throw new HttpError(409, `An Admin must set ${serviceInfo[serviceId].name} Root Folder and Quality Profile defaults before Moderators can add titles.`);
+    }
+    if (body.rootFolderPath !== defaults.rootFolderPath || qualityProfileId !== defaults.qualityProfileId) {
+      throw new HttpError(403, "Moderators must use the Root Folder and Quality Profile selected by an Admin.");
+    }
   }
   const options = await libraryOptions(serviceId, entry);
   if (!options.rootFolders.some((folder) => folder.path === body.rootFolderPath)) {
@@ -486,15 +511,84 @@ async function addLibraryItem(serviceId, entry, body) {
 }
 
 async function removeLibraryItem(serviceId, entry, mediaId) {
+  if (serviceId !== "radarr") {
+    throw new HttpError(409, "Choose a series, season, or episode in Manage episodes.");
+  }
   if (!Number.isSafeInteger(Number(mediaId)) || Number(mediaId) <= 0) {
     throw new HttpError(400, "Invalid library item ID.");
   }
-  const resource = serviceId === "sonarr" ? "series" : "movie";
-  const exclusion = serviceId === "sonarr" ? "addImportListExclusion" : "addImportExclusion";
-  await serviceResponse(serviceId, entry, `api/v3/${resource}/${mediaId}?deleteFiles=true&${exclusion}=false`, {
+  await serviceResponse("radarr", entry, `api/v3/movie/${mediaId}?deleteFiles=true&addImportExclusion=false`, {
     method: "DELETE"
   });
   return { ok: true };
+}
+
+async function sonarrEpisodes(entry, seriesId) {
+  const result = await serviceJson("sonarr", entry, `api/v3/episode?seriesId=${seriesId}`);
+  return listFrom(result).map((episode) => ({
+    id: Number(episode.id),
+    seriesId: Number(episode.seriesId || seriesId),
+    seasonNumber: Number(episode.seasonNumber),
+    episodeNumber: Number(episode.episodeNumber),
+    title: String(episode.title || "Untitled episode"),
+    episodeFileId: Number(episode.episodeFileId) || 0,
+    hasFile: Boolean(episode.hasFile || Number(episode.episodeFileId) > 0),
+    monitored: Boolean(episode.monitored)
+  })).filter((episode) =>
+    Number.isSafeInteger(episode.id) && episode.id > 0 &&
+    episode.seriesId === seriesId &&
+    Number.isSafeInteger(episode.seasonNumber) && episode.seasonNumber >= 0 &&
+    Number.isSafeInteger(episode.episodeNumber) && episode.episodeNumber >= 0);
+}
+
+function selectSonarrEpisodes(episodes, body) {
+  if (body.scope === "series") return episodes;
+  if (body.scope === "season") {
+    const seasonNumber = Number(body.seasonNumber);
+    if (!Number.isSafeInteger(seasonNumber) || seasonNumber < 0) {
+      throw new HttpError(400, "Choose a valid season.");
+    }
+    const selected = episodes.filter((episode) => episode.seasonNumber === seasonNumber);
+    if (!selected.length) throw new HttpError(404, "No episodes found for that season.");
+    return selected;
+  }
+  if (body.scope === "episode") {
+    const episodeId = Number(body.episodeId);
+    if (!Number.isSafeInteger(episodeId) || episodeId <= 0) {
+      throw new HttpError(400, "Choose a valid episode.");
+    }
+    const selected = episodes.filter((episode) => episode.id === episodeId);
+    if (!selected.length) throw new HttpError(404, "Episode not found in this series.");
+    return selected;
+  }
+  throw new HttpError(400, "Choose a series, season, or episode.");
+}
+
+async function deleteSonarrEpisodeFiles(entry, seriesId, body) {
+  const episodes = selectSonarrEpisodes(await sonarrEpisodes(entry, seriesId), body);
+  const fileIds = [...new Set(episodes.map((episode) => episode.episodeFileId)
+    .filter((id) => Number.isSafeInteger(id) && id > 0))];
+  if (!fileIds.length) throw new HttpError(409, "There are no downloaded episode files in this selection.");
+  for (const fileId of fileIds) {
+    await serviceResponse("sonarr", entry, `api/v3/episodefile/${fileId}`, { method: "DELETE" });
+  }
+  return { ok: true, deletedFiles: fileIds.length };
+}
+
+async function searchSonarrSelection(entry, seriesId, body) {
+  const episodes = await sonarrEpisodes(entry, seriesId);
+  const selected = selectSonarrEpisodes(episodes, body);
+  const command = body.scope === "series"
+    ? { name: "SeriesSearch", seriesId }
+    : body.scope === "season"
+      ? { name: "SeasonSearch", seriesId, seasonNumber: Number(body.seasonNumber) }
+      : { name: "EpisodeSearch", episodeIds: selected.map((episode) => episode.id) };
+  await serviceResponse("sonarr", entry, "api/v3/command", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(command)
+  });
+  return { ok: true, command: command.name };
 }
 
 async function qbittorrentCookie(entry) {
@@ -980,12 +1074,16 @@ function dashboardForUser(dashboard, user) {
     const { requester, ...publicRequest } = request;
     return publicRequest;
   };
+  const serviceStatuses = dashboard.services.map((service) => ({
+    id: service.id,
+    name: service.name,
+    configured: true,
+    ok: Boolean(service.ok)
+  }));
   return {
     ...dashboard,
     requests: dashboard.requests.map(withoutRequester),
-    services: dashboard.services.map((service) => service.id === "seerr" && service.data
-      ? { ...service, data: { ...service.data, requests: service.data.requests.map(withoutRequester) } }
-      : service)
+    services: serviceStatuses
   };
 }
 
@@ -1277,12 +1375,74 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { ok: true });
   }
 
+  const libraryDefaultsRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/defaults$/);
+  if (libraryDefaultsRoute && request.method === "GET") {
+    requireRole(request, ["admin"]);
+    const serviceId = libraryDefaultsRoute[1];
+    const entry = readConnections()[serviceId];
+    if (!entry) throw new HttpError(404, `${serviceInfo[serviceId].name} is not configured.`);
+    return sendJson(response, 200, {
+      ...await libraryOptions(serviceId, entry),
+      defaults: readLibraryDefaults()[serviceId] || null
+    });
+  }
+
+  if (libraryDefaultsRoute && request.method === "PUT") {
+    requireRole(request, ["admin"]);
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    const serviceId = libraryDefaultsRoute[1];
+    const entry = readConnections()[serviceId];
+    if (!entry) throw new HttpError(404, `${serviceInfo[serviceId].name} is not configured.`);
+    const qualityProfileId = Number(body.qualityProfileId);
+    const options = await libraryOptions(serviceId, entry);
+    if (typeof body.rootFolderPath !== "string" ||
+        !options.rootFolders.some((folder) => folder.path === body.rootFolderPath)) {
+      throw new HttpError(400, "Choose a valid root folder.");
+    }
+    if (!Number.isSafeInteger(qualityProfileId) || qualityProfileId <= 0 ||
+        !options.qualityProfiles.some((profile) => profile.id === qualityProfileId)) {
+      throw new HttpError(400, "Choose a valid quality profile.");
+    }
+    const defaults = readLibraryDefaults();
+    defaults[serviceId] = { rootFolderPath: body.rootFolderPath, qualityProfileId };
+    writeLibraryDefaults(defaults);
+    return sendJson(response, 200, { ok: true, defaults: defaults[serviceId] });
+  }
+
+  if (libraryDefaultsRoute && request.method === "DELETE") {
+    requireRole(request, ["admin"]);
+    requireSameOrigin(request);
+    const serviceId = libraryDefaultsRoute[1];
+    const defaults = readLibraryDefaults();
+    delete defaults[serviceId];
+    writeLibraryDefaults(defaults);
+    return sendJson(response, 200, { ok: true });
+  }
+
   const libraryOptionsRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/options$/);
   if (libraryOptionsRoute && request.method === "GET") {
     requireRole(request, ["admin", "moderator"]);
-    const entry = readConnections()[libraryOptionsRoute[1]];
-    if (!entry) throw new HttpError(404, `${serviceInfo[libraryOptionsRoute[1]].name} is not configured.`);
-    return sendJson(response, 200, await libraryOptions(libraryOptionsRoute[1], entry));
+    const serviceId = libraryOptionsRoute[1];
+    const entry = readConnections()[serviceId];
+    if (!entry) throw new HttpError(404, `${serviceInfo[serviceId].name} is not configured.`);
+    const options = await libraryOptions(serviceId, entry);
+    if (user.role === "admin") return sendJson(response, 200, { ...options, selectionLocked: false });
+    const defaults = readLibraryDefaults()[serviceId];
+    if (!defaults) {
+      throw new HttpError(409, `An Admin must set ${serviceInfo[serviceId].name} Root Folder and Quality Profile defaults before Moderators can add titles.`);
+    }
+    const rootFolder = options.rootFolders.find((folder) => folder.path === defaults.rootFolderPath);
+    const qualityProfile = options.qualityProfiles.find((profile) => profile.id === defaults.qualityProfileId);
+    if (!rootFolder || !qualityProfile) {
+      throw new HttpError(409, `The ${serviceInfo[serviceId].name} defaults are no longer available. Ask an Admin to update them.`);
+    }
+    return sendJson(response, 200, {
+      ...options,
+      rootFolders: [rootFolder],
+      qualityProfiles: [qualityProfile],
+      selectionLocked: true
+    });
   }
 
   const librarySearchRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/search$/);
@@ -1301,13 +1461,56 @@ async function handleApi(request, response, url) {
     const serviceId = libraryAddRoute[1];
     const entry = readConnections()[serviceId];
     if (!entry) throw new HttpError(404, `${serviceInfo[serviceId].name} is not configured.`);
-    return sendJson(response, 201, await addLibraryItem(serviceId, entry, body));
+    return sendJson(response, 201, await addLibraryItem(serviceId, entry, body, user));
+  }
+
+  const sonarrEpisodesRoute = pathname.match(/^\/api\/library\/sonarr\/(\d+)\/episodes$/);
+  if (sonarrEpisodesRoute && request.method === "GET") {
+    requireRole(request, ["admin", "moderator"]);
+    const seriesId = Number(sonarrEpisodesRoute[1]);
+    if (!Number.isSafeInteger(seriesId) || seriesId <= 0) throw new HttpError(400, "Invalid Sonarr series ID.");
+    const entry = readConnections().sonarr;
+    if (!entry) throw new HttpError(404, "Sonarr is not configured.");
+    const episodes = await sonarrEpisodes(entry, seriesId);
+    return sendJson(response, 200, {
+      episodes: episodes.map(({ id, seasonNumber, episodeNumber, title, hasFile, monitored }) => ({
+        id, seasonNumber, episodeNumber, title, hasFile: hasFile || false, monitored
+      }))
+    });
+  }
+
+  const sonarrFilesRoute = pathname.match(/^\/api\/library\/sonarr\/(\d+)\/files$/);
+  if (sonarrFilesRoute && request.method === "DELETE") {
+    requireRole(request, ["admin", "moderator"]);
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    if (body.confirm !== true) throw new HttpError(400, "Confirm that the selected episode files should be deleted.");
+    const seriesId = Number(sonarrFilesRoute[1]);
+    if (!Number.isSafeInteger(seriesId) || seriesId <= 0) throw new HttpError(400, "Invalid Sonarr series ID.");
+    const entry = readConnections().sonarr;
+    if (!entry) throw new HttpError(404, "Sonarr is not configured.");
+    return sendJson(response, 200, await deleteSonarrEpisodeFiles(entry, seriesId, body));
+  }
+
+  const sonarrSearchRoute = pathname.match(/^\/api\/library\/sonarr\/(\d+)\/search$/);
+  if (sonarrSearchRoute && request.method === "POST") {
+    requireRole(request, ["admin", "moderator"]);
+    requireSameOrigin(request);
+    const body = await readJson(request);
+    const seriesId = Number(sonarrSearchRoute[1]);
+    if (!Number.isSafeInteger(seriesId) || seriesId <= 0) throw new HttpError(400, "Invalid Sonarr series ID.");
+    const entry = readConnections().sonarr;
+    if (!entry) throw new HttpError(404, "Sonarr is not configured.");
+    return sendJson(response, 200, await searchSonarrSelection(entry, seriesId, body));
   }
 
   const libraryDeleteRoute = pathname.match(/^\/api\/library\/(sonarr|radarr)\/(\d+)$/);
   if (libraryDeleteRoute && request.method === "DELETE") {
     requireRole(request, ["admin", "moderator"]);
     requireSameOrigin(request);
+    if (libraryDeleteRoute[1] === "sonarr") {
+      throw new HttpError(409, "Choose a series, season, or episode in Manage episodes.");
+    }
     const body = await readJson(request);
     if (body.deleteFiles !== true) throw new HttpError(400, "Confirm that the media files should be deleted.");
     const serviceId = libraryDeleteRoute[1];
