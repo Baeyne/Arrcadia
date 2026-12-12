@@ -1,8 +1,8 @@
 # Arrcadia
 
 A home media dashboard with an authenticated backend for encrypted service
-credentials and live data from Sonarr, Radarr, Seerr, SABnzbd,
-qBittorrent, and Crafty.
+credentials and live data from Sonarr, Radarr, Seerr, SABnzbd, and
+qBittorrent.
 
 ## TrueNAS SCALE 25.04.2.6 Custom App
 
@@ -85,8 +85,8 @@ running in a different Docker network, use a reachable server/LAN address or
 connect the container to the relevant Docker network. Avoid placing API keys
 in service URLs.
 
-qBittorrent uses its Web UI username and password rather than an API key.
-Crafty uses an API token; the other services use API keys.
+qBittorrent uses its Web UI username and password rather than an API key;
+the other services use API keys.
 
 See TrueNAS's [Installing Custom Apps](https://apps.truenas.com/managing-apps/installing-custom-apps/)
 guide for the Custom App YAML screen and host-path storage configuration.
@@ -130,9 +130,11 @@ Keep `.env` private and use an HTTPS reverse proxy or Tailscale Serve.
 
 The dashboard fetches library items from Sonarr and Radarr, requests from Seerr,
 download queues and completion data from SABnzbd and qBittorrent, and
-availability from all six configured services. Data refreshes at sign-in, every
+availability from all five configured services. Data refreshes at sign-in, every
 minute while the page is open, or when you use **Refresh**. A failed service is
 reported separately so other connected services can still display their data.
+Storage metrics require a TrueNAS integration, which the dashboard does not
+currently provide.
 
-The dashboard does not control download clients or Crafty. Seerr request and
-Sonarr/Radarr library actions are available only to Admins and Moderators.
+The dashboard does not control download clients. Seerr request and Sonarr/Radarr
+library actions are available only to Admins and Moderators.

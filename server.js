@@ -21,8 +21,7 @@ const serviceInfo = {
   radarr: { name: "Radarr", credentialMode: "apiKey" },
   seerr: { name: "Seerr", credentialMode: "apiKey" },
   sabnzbd: { name: "SABnzbd", credentialMode: "apiKey" },
-  qbittorrent: { name: "qBittorrent", credentialMode: "usernamePassword" },
-  crafty: { name: "Crafty", credentialMode: "apiToken" }
+  qbittorrent: { name: "qBittorrent", credentialMode: "usernamePassword" }
 };
 const staticFiles = new Set(["index.html", "styles.css", "app.js"]);
 const sessions = new Map();
@@ -339,13 +338,6 @@ async function testService(id, entry) {
         redirect: "manual"
       });
       if (response.ok && (await response.text()).trim() !== "Ok.") throw new HttpError(502, "qBittorrent rejected the login. Check its Web UI credentials.");
-    } else if (id === "crafty") {
-      if (!entry.credentials.secret) throw new HttpError(400, "Save an API token before testing.");
-      response = await fetch(new URL("api/v2/servers", base), {
-        headers: { Authorization: `Bearer ${entry.credentials.secret}` },
-        signal: timeout,
-        redirect: "manual"
-      });
     } else {
       throw new HttpError(404, "Unknown service.");
     }
@@ -368,8 +360,6 @@ async function serviceResponse(id, entry, pathname, options = {}) {
     endpoint.searchParams.set("apikey", entry.credentials.secret);
   } else if (id === "seerr") {
     headers["X-Api-Key"] = entry.credentials.secret;
-  } else if (id === "crafty") {
-    headers.Authorization = `Bearer ${entry.credentials.secret}`;
   }
   let response;
   try {
@@ -980,25 +970,6 @@ function enrichDownloads(downloads, library, requests) {
   });
 }
 
-async function craftyData(entry) {
-  const response = await serviceJson("crafty", entry, "api/v2/servers");
-  const servers = listFrom(response.data, ["servers"]).length
-    ? listFrom(response.data, ["servers"])
-    : listFrom(response, ["data", "servers"]);
-  return {
-    servers: servers.map((server) => ({
-      name: String(server.server_name || server.name || "Minecraft server"),
-      state: String(
-        server.stats && server.stats.running || server.server_stats && server.server_stats.running
-          ? "Running"
-          : typeof server.status === "string" ? server.status
-            : typeof server.server_status === "string" ? server.server_status
-              : "Stopped"
-      )
-    }))
-  };
-}
-
 async function loadServiceData(id, entry) {
   const info = serviceInfo[id];
   const credentials = entry && entry.credentials || {};
@@ -1017,7 +988,7 @@ async function loadServiceData(id, entry) {
     else if (id === "seerr") data = await seerrData(entry);
     else if (id === "sabnzbd") data = await sabnzbdData(entry);
     else if (id === "qbittorrent") data = await qbittorrentData(entry);
-    else data = await craftyData(entry);
+    else throw new HttpError(404, "Unknown service.");
     return { id, name: info.name, configured: true, ok: true, url: entry.url, latencyMs: Date.now() - startedAt, data };
   } catch (error) {
     return {

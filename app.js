@@ -6,8 +6,7 @@ const services = [
   {id:"radarr",name:"Radarr",logo:"R",className:"radarr",description:"Movie management",urlPlaceholder:"http://radarr-host:7878"},
   {id:"seerr",name:"Seerr",logo:"S",className:"seerr",description:"Media requests",urlPlaceholder:"http://seerr-host:5055"},
   {id:"sabnzbd",name:"SABnzbd",logo:"S",className:"sab",description:"Usenet downloads",urlPlaceholder:"http://sabnzbd-host:8080"},
-  {id:"qbittorrent",name:"qBittorrent",logo:"q",className:"qbit",description:"Torrent downloads",urlPlaceholder:"http://qbittorrent-host:8081"},
-  {id:"crafty",name:"Crafty",logo:"C",className:"crafty",description:"Minecraft server manager",urlPlaceholder:"https://crafty-host:8443"}
+  {id:"qbittorrent",name:"qBittorrent",logo:"q",className:"qbit",description:"Torrent downloads",urlPlaceholder:"http://qbittorrent-host:8081"}
 ];
 const requests = [];
 const library = [];
@@ -120,7 +119,6 @@ function renderServices(){
       else if(state&&state.ok&&service.id==="radarr")detailText=`${state.data.library.length} movies · v${state.data.version}`;
       else if(state&&state.ok&&service.id==="seerr")detailText=`${state.data.requests.length} requests`;
       else if(state&&state.ok&&(service.id==="sabnzbd"||service.id==="qbittorrent"))detailText=`${state.data.activeCount} active · ${formatSpeed(state.data.speed)}`;
-      else if(state&&state.ok&&service.id==="crafty")detailText=state.data.servers.map(server=>`${server.name}: ${server.state}`).join(" · ")||"No Minecraft servers returned";
     }
     const detail=detailText?`<small class="${state&&state.ok?"service-data":"service-error"}">${escapeHtml(detailText)}</small>`:"";
     const configure=isAdmin()?`<button data-view="settings">Configure →</button>`:"";
@@ -274,7 +272,7 @@ async function renderConnections(){
       const savedPlaceholder=saved&&saved.configured?"Saved — leave empty to keep current":"Not saved";
       const credentialField=service.id==="qbittorrent"
         ?`<div class="credential-pair"><div class="field"><label for="username-${service.id}">WEB UI USERNAME</label><input id="username-${service.id}" autocomplete="username" placeholder="${savedPlaceholder}"></div><div class="field"><label for="secret-${service.id}">WEB UI PASSWORD</label><input id="secret-${service.id}" type="password" autocomplete="new-password" placeholder="${savedPlaceholder}"></div></div>`
-        :`<div class="field"><label for="secret-${service.id}">${service.id==="crafty"?"API TOKEN":"API KEY"}</label><input id="secret-${service.id}" type="password" autocomplete="new-password" placeholder="${savedPlaceholder}"></div>`;
+        :`<div class="field"><label for="secret-${service.id}">API KEY</label><input id="secret-${service.id}" type="password" autocomplete="new-password" placeholder="${savedPlaceholder}"></div>`;
       return `<div class="connection-row" data-service-row="${service.id}"><div class="connection-name"><span class="service-logo ${service.className}">${service.logo}</span>${service.name}<small class="connection-state ${saved&&saved.configured?"configured":""}" id="connection-state-${service.id}">${saved&&saved.configured?"Saved encrypted":"Not configured"}</small></div><div class="field"><label for="url-${service.id}">SERVICE URL</label><input id="url-${service.id}" type="url" autocomplete="url" placeholder="${service.urlPlaceholder}"></div>${credentialField}<div class="connection-actions"><button class="small-action save-service" data-service="${service.id}">Save</button><button class="small-action test-service" data-service="${service.id}" ${saved&&saved.configured?"":"disabled"}>Test</button><button class="small-action deny clear-service" data-service="${service.id}" ${saved&&saved.configured?"":"disabled"}>Clear</button></div></div>`;
     }).join("");
     result.services.forEach(saved=>{

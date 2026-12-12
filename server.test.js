@@ -20,8 +20,7 @@ const credentials = {
   radarr: { url: "http://radarr.test:7878", credentials: { secret: "radarr-secret" } },
   seerr: { url: "http://seerr.test:5055", credentials: { secret: "seerr-secret" } },
   sabnzbd: { url: "http://sabnzbd.test:8080", credentials: { secret: "sabnzbd-secret" } },
-  qbittorrent: { url: "http://qbittorrent.test:8081", credentials: { username: "qbit-user", password: "qbit-password" } },
-  crafty: { url: "http://crafty.test:8443", credentials: { secret: "crafty-secret" } }
+  qbittorrent: { url: "http://qbittorrent.test:8081", credentials: { username: "qbit-user", password: "qbit-password" } }
 };
 
 function jsonResponse(value) {
@@ -195,10 +194,6 @@ async function fakeServiceFetch(input, options = {}) {
     assert.equal(options.headers.Cookie, "SID=test-session");
     return jsonResponse([{ hash: "torrent-1", name: "Live Torrent", progress: 0.25, dlspeed: 1024, eta: 600, state: "downloading" }]);
   }
-  if (url.hostname === "crafty.test") {
-    assert.equal(options.headers.Authorization, "Bearer crafty-secret");
-    return jsonResponse({ data: [{ server_name: "Minecraft", stats: { running: true } }] });
-  }
   throw new Error(`Unexpected service request: ${url.href}`);
 }
 
@@ -275,7 +270,7 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(tmdbPosterResponse.headers["Content-Type"], "image/jpeg");
   assert.deepEqual(tmdbPosterResponse.body, Buffer.from([255, 216, 255]));
   const serializedDashboard = JSON.stringify(dashboard);
-  for (const secret of ["sonarr-secret", "radarr-secret", "seerr-secret", "sabnzbd-secret", "qbit-password", "crafty-secret"]) {
+  for (const secret of ["sonarr-secret", "radarr-secret", "seerr-secret", "sabnzbd-secret", "qbit-password"]) {
     assert.equal(serializedDashboard.includes(secret), false);
   }
 
