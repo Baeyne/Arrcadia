@@ -30,13 +30,31 @@ async function fakeServiceFetch(input, options = {}) {
     assert.equal(url.searchParams.get("apikey"), "sonarr-secret");
     return url.pathname.endsWith("/system/status")
       ? jsonResponse({ version: "4.0" })
-      : jsonResponse([{ id: 1, title: "Live Series", year: 2020, tmdbId: 1, seasonCount: 2, statistics: { episodeFileCount: 12, episodeCount: 14 } }]);
+      : jsonResponse([{
+        id: 1,
+        title: "Live Series",
+        year: 2020,
+        tmdbId: 1,
+        overview: "A series overview.",
+        images: [{ coverType: "poster", remoteUrl: "https://image.tmdb.org/t/p/original/series.jpg" }],
+        seasonCount: 2,
+        statistics: { episodeFileCount: 12, episodeCount: 14 }
+      }]);
   }
   if (url.hostname === "radarr.test") {
     assert.equal(url.searchParams.get("apikey"), "radarr-secret");
     return url.pathname.endsWith("/system/status")
       ? jsonResponse({ version: "5.0" })
-      : jsonResponse([{ id: 2, title: "Live Movie", year: 2024, tmdbId: 2, runtime: 120, hasFile: true }]);
+      : jsonResponse([{
+        id: 2,
+        title: "Live Movie",
+        year: 2024,
+        tmdbId: 2,
+        overview: "A movie overview.",
+        images: [{ coverType: "poster", remoteUrl: "https://image.tmdb.org/t/p/original/movie.jpg" }],
+        runtime: 120,
+        hasFile: true
+      }]);
   }
   if (url.hostname === "seerr.test") {
     assert.equal(options.headers["X-Api-Key"], "seerr-secret");
@@ -74,7 +92,7 @@ async function fakeServiceFetch(input, options = {}) {
     assert.equal(url.searchParams.get("apikey"), "sabnzbd-secret");
     return url.searchParams.get("mode") === "queue"
       ? jsonResponse({ queue: { speed: "1.5 MB/s", slots: [{ nzo_id: "nzo-1", filename: "Live Download", percentage: "50", timeleft: "00:30:00", status: "Downloading" }] } })
-      : jsonResponse({ history: { slots: [{ nzo_id: "nzo-2", filename: "Completed Download", percentage: "100", status: "Completed" }] } });
+      : jsonResponse({ history: { slots: [{ nzo_id: "nzo-2", name: "Completed Download", nzb_name: "completed-download.nzb", category: "tv", status: "Completed" }] } });
   }
   if (url.hostname === "qbittorrent.test") {
     if (url.pathname.endsWith("/auth/login")) {
@@ -103,6 +121,10 @@ test("dashboard aggregates live service data without returning credentials", asy
   const dashboard = await loadDashboard();
   assert.equal(dashboard.services.every((service) => service.ok), true);
   assert.deepEqual(dashboard.library.map((item) => item.title), ["Live Series", "Live Movie"]);
+  assert.equal(dashboard.library[0].posterUrl, "https://image.tmdb.org/t/p/original/series.jpg");
+  assert.equal(dashboard.library[0].overview, "A series overview.");
+  assert.equal(dashboard.library[1].posterUrl, "https://image.tmdb.org/t/p/original/movie.jpg");
+  assert.equal(dashboard.library[1].overview, "A movie overview.");
   assert.equal(dashboard.requests[0].title, "Requested Movie");
   assert.equal(dashboard.requests[0].meta, "Movie · 2025");
   assert.equal(dashboard.requests[0].overview, "A movie synopsis.");
@@ -120,6 +142,8 @@ test("dashboard aggregates live service data without returning credentials", asy
     "Completed Download",
     "Live Torrent"
   ]);
+  assert.equal(dashboard.downloads[1].progress, 100);
+  assert.equal(dashboard.downloads[1].detail, "tv");
   assert.equal(dashboard.summary.activeDownloads, 2);
   assert.equal(dashboard.summary.libraryCount, 2);
   assert.equal(dashboard.summary.requestCount, 1);

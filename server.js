@@ -66,7 +66,7 @@ function setSecurityHeaders(response) {
   response.setHeader("X-Frame-Options", "DENY");
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
+  response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://image.tmdb.org; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'");
 }
 
 function parseCookies(header = "") {
@@ -329,6 +329,26 @@ function listFrom(value, keys = []) {
   return [];
 }
 
+function mediaPosterUrl(item) {
+  const poster = Array.isArray(item.images)
+    ? item.images.find((image) => String(image.coverType || "").toLowerCase() === "poster")
+    : null;
+  if (!poster || typeof poster.remoteUrl !== "string") return "";
+  try {
+    const url = new URL(poster.remoteUrl);
+    return url.protocol === "https:" &&
+      url.hostname === "image.tmdb.org" &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      url.pathname.startsWith("/t/p/")
+      ? `${url.origin}${url.pathname}`
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 function mediaLibraryEntry(item, kind, source) {
   const statistics = item.statistics || {};
   const episodeFiles = Number(statistics.episodeFileCount || 0);
@@ -343,6 +363,8 @@ function mediaLibraryEntry(item, kind, source) {
     kind,
     year: String(item.year || ""),
     tmdbId: Number(item.tmdbId) || null,
+    posterUrl: mediaPosterUrl(item),
+    overview: String(item.overview || ""),
     detail,
     quality: source,
     source
@@ -486,12 +508,16 @@ async function enrichSeerrRequests(entry, rawRequests, library) {
 
 function sabDownload(slot, state) {
   const percentage = Number(slot.percentage);
+  const title = slot.filename || slot.name || slot.nzb_name || slot.title || slot.url ||
+    (slot.nzo_id ? `NZB ${slot.nzo_id}` : "Untitled download");
   return {
-    id: String(slot.nzo_id || slot.id || slot.filename || `${slot.timeleft || ""}-${slot.status || state}`),
-    title: String(slot.filename || "Untitled download"),
-    detail: String(slot.cat || slot.status || state),
+    id: String(slot.nzo_id || slot.id || slot.filename || slot.name || slot.nzb_name || `${slot.timeleft || ""}-${slot.status || state}`),
+    title: String(title),
+    detail: String(slot.cat || slot.category || slot.status || state),
     client: "SABnzbd",
-    progress: Number.isFinite(percentage) ? Math.max(0, Math.min(100, percentage)) : 0,
+    progress: Number.isFinite(percentage)
+      ? Math.max(0, Math.min(100, percentage))
+      : String(state).toLowerCase() === "completed" ? 100 : 0,
     eta: String(slot.timeleft || (state === "Completed" ? "Done" : "—")),
     state
   };
