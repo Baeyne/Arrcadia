@@ -66,6 +66,7 @@ after(() => {
 });
 const sonarrDeletedFiles = [];
 const sonarrCommands = [];
+let expectedQbittorrentPassword = "qbit-password";
 const credentials = {
   sonarr: { url: "http://sonarr.test:8989", credentials: { secret: "sonarr-secret" } },
   radarr: { url: "http://radarr.test:7878", credentials: { secret: "radarr-secret" } },
@@ -265,7 +266,9 @@ async function fakeServiceFetch(input, options = {}) {
   }
   if (url.hostname === "qbittorrent.test") {
     if (url.pathname.endsWith("/auth/login")) {
-      assert.match(String(options.body), /username=qbit-user/);
+      const body = new URLSearchParams(options.body);
+      assert.equal(body.get("username"), "qbit-user");
+      assert.equal(body.get("password"), expectedQbittorrentPassword);
       return new Response("Ok.", { headers: { "Set-Cookie": "SID=test-session; Path=/" } });
     }
     assert.equal(options.headers.Cookie, "SID=test-session");
@@ -418,6 +421,20 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   assert.equal(setup.status, 201);
   assert.equal(setup.result.user.role, "admin");
   const adminCookie = setup.cookie;
+
+  const updatedQbittorrentPassword = "new & rotated=password";
+  const savedQbittorrent = await request("/api/services/qbittorrent", {
+    method: "PUT",
+    cookie: adminCookie,
+    body: { url: "http://qbittorrent.test:8081", password: updatedQbittorrentPassword }
+  });
+  assert.equal(savedQbittorrent.status, 200);
+  expectedQbittorrentPassword = updatedQbittorrentPassword;
+  const testedQbittorrent = await request("/api/services/qbittorrent/test", {
+    method: "POST",
+    cookie: adminCookie
+  });
+  assert.equal(testedQbittorrent.status, 200);
 
   const createdModerator = await request("/api/users", {
     method: "POST",

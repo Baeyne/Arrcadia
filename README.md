@@ -85,7 +85,9 @@ running in a different Docker network, use a reachable server/LAN address or
 connect the container to the relevant Docker network. Avoid placing API keys
 in service URLs.
 
-qBittorrent uses its Web UI username and password rather than an API key.
+qBittorrent uses its Web UI username and password rather than an API key. To
+update one saved credential, enter only the changed value and leave the other
+field blank.
 For TrueNAS, enter the server URL, username, and a read-only API key with the
 `POOL_READ` role. Arrcadia connects to TrueNAS's `/api/current` WebSocket API
 and queries pool-level `allocated` and `free` values for `MainStorage` only.

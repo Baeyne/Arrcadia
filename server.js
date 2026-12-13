@@ -1765,8 +1765,15 @@ async function handleApi(request, response, url) {
       if (serviceInfo[id].credentialMode === "usernamePassword") {
         const username = typeof body.username === "string" ? body.username.trim() : "";
         const password = typeof body.password === "string" ? body.password : "";
-        credentials = username && password ? { username, password } : current.credentials;
-        if (Boolean(username) !== Boolean(password)) throw new HttpError(400, "Enter both qBittorrent username and password.");
+        if (username || password) {
+          const savedCredentials = current.credentials || {};
+          const nextUsername = username || savedCredentials.username || "";
+          const nextPassword = password || savedCredentials.password || "";
+          if (!nextUsername || !nextPassword) throw new HttpError(400, "Enter both qBittorrent username and password.");
+          credentials = { username: nextUsername, password: nextPassword };
+        } else {
+          credentials = current.credentials;
+        }
       } else if (serviceInfo[id].credentialMode === "usernameApiKey") {
         const username = typeof body.username === "string" ? body.username.trim() : "";
         const secret = typeof body.secret === "string" ? body.secret : "";
