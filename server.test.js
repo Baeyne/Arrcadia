@@ -91,10 +91,35 @@ async function fakeServiceFetch(input, options = {}) {
     assert.equal(url.searchParams.get("apikey"), "sonarr-secret");
     if (url.pathname === "/api/v3/episode") {
       return jsonResponse([
-        { id: 101, seriesId: 1, seasonNumber: 1, episodeNumber: 1, title: "Pilot", episodeFileId: 501, hasFile: true, monitored: true },
-        { id: 102, seriesId: 1, seasonNumber: 1, episodeNumber: 2, title: "Episode 2", episodeFileId: 502, hasFile: true, monitored: true },
-        { id: 103, seriesId: 1, seasonNumber: 2, episodeNumber: 1, title: "Season 2 premiere", episodeFileId: 503, hasFile: true, monitored: true },
-        { id: 104, seriesId: 1, seasonNumber: 2, episodeNumber: 2, title: "Missing episode", episodeFileId: 0, hasFile: false, monitored: true }
+        { id: 101, seriesId: 1, seasonNumber: 1, episodeNumber: 1, title: "Pilot", airDate: "2026-05-04", airDateUtc: "2026-05-04T20:00:00Z", overview: "The first episode.", runtime: 45, episodeFileId: 501, hasFile: true, monitored: true },
+        { id: 102, seriesId: 1, seasonNumber: 1, episodeNumber: 2, title: "Episode 2", airDate: "2026-05-11", airDateUtc: "2026-05-11T20:00:00Z", runtime: 45, episodeFileId: 502, hasFile: true, monitored: true },
+        { id: 103, seriesId: 1, seasonNumber: 2, episodeNumber: 1, title: "Season 2 premiere", airDate: "2026-06-01", airDateUtc: "2026-06-01T20:00:00Z", runtime: 45, episodeFileId: 503, hasFile: true, monitored: true },
+        { id: 104, seriesId: 1, seasonNumber: 2, episodeNumber: 2, title: "Missing episode", airDate: "2026-06-08", airDateUtc: "2026-06-08T20:00:00Z", runtime: 45, episodeFileId: 0, hasFile: false, monitored: true }
+      ]);
+    }
+    if (url.pathname === "/api/v3/calendar") {
+      assert.equal(url.searchParams.get("includeSeries"), "true");
+      assert.ok(url.searchParams.get("start"));
+      assert.ok(url.searchParams.get("end"));
+      return jsonResponse([{
+        id: 101,
+        seriesId: 1,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        title: "Pilot",
+        airDate: "2026-05-04",
+        airDateUtc: "2026-05-04T20:00:00Z",
+        hasFile: true,
+        monitored: true,
+        series: { id: 1, title: "Under the Dome" }
+      }]);
+    }
+    if (url.pathname === "/api/v3/episodefile" && options.method !== "DELETE") {
+      assert.equal(url.searchParams.get("seriesId"), "1");
+      return jsonResponse([
+        { id: 501, relativePath: "Season 01/Under the Dome - S01E01.mkv", size: 1073741824, quality: { quality: { name: "WEBDL-1080p" } } },
+        { id: 502, relativePath: "Season 01/Under the Dome - S01E02.mkv", size: 1073741824, quality: { quality: { name: "WEBDL-1080p" } } },
+        { id: 503, relativePath: "Season 02/Under the Dome - S02E01.mkv", size: 1073741824, quality: { quality: { name: "WEBDL-1080p" } } }
       ]);
     }
     if (/\/api\/v3\/episodefile\/\d+$/.test(url.pathname) && options.method === "DELETE") {
@@ -422,6 +447,26 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   assert.equal(moderatorLogin.status, 200);
   assert.equal(viewerLogin.status, 200);
 
+  const calendar = await request("/api/calendar?start=2026-05-01&end=2026-06-11", {
+    cookie: viewerLogin.cookie
+  });
+  assert.equal(calendar.status, 200);
+  assert.deepEqual(calendar.result.events[0], {
+    id: 101,
+    seriesId: 1,
+    seasonNumber: 1,
+    episodeNumber: 1,
+    seriesTitle: "Under the Dome",
+    title: "Pilot",
+    airDate: "2026-05-04",
+    airDateUtc: "2026-05-04T20:00:00Z",
+    hasFile: true,
+    monitored: true
+  });
+  assert.equal((await request("/api/calendar?start=2026-02-30&end=2026-03-01", {
+    cookie: viewerLogin.cookie
+  })).status, 400);
+
   const savedTrueNAS = await request("/api/services/truenas", {
     method: "PUT",
     cookie: adminCookie,
@@ -541,6 +586,12 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   const sonarrEpisodes = await request("/api/library/sonarr/1/episodes", { cookie: moderatorLogin.cookie });
   assert.equal(sonarrEpisodes.status, 200);
   assert.equal(sonarrEpisodes.result.episodes.length, 4);
+  assert.equal(sonarrEpisodes.result.episodes[0].airDate, "2026-05-04");
+  assert.deepEqual(sonarrEpisodes.result.episodes[0].file, {
+    name: "Under the Dome - S01E01.mkv",
+    quality: "WEBDL-1080p",
+    size: 1073741824
+  });
   const sonarrDelete = await request("/api/library/sonarr/1/files", {
     method: "DELETE",
     cookie: moderatorLogin.cookie,

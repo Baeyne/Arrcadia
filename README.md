@@ -110,7 +110,8 @@ guide for the Custom App YAML screen and host-path storage configuration.
 - Removing a Radarr movie permanently deletes its files and removes the movie
   from Radarr. Sonarr file management lets Admins and Moderators delete files
   for a whole series, a season, or an episode while keeping the series
-  monitored. They can separately ask Sonarr to search again at the same scope.
+  monitored. The season-and-episode list shows air dates and media-file
+  details; users can separately ask Sonarr to search again at each scope.
   Arrcadia asks for confirmation before deleting files.
 - Service credentials are encrypted with AES-256-GCM before being written to
   the app data directory. The encryption key is mounted from a separate
@@ -137,6 +138,8 @@ capacity from TrueNAS, and availability from all six configured services. Data
 refreshes at sign-in, every minute while the page is open, or when you use
 **Refresh**. A failed service is reported separately so other connected
 services can still display their data.
+The Calendar view loads Sonarr episodes for the displayed month and refreshes
+when you change months or choose **Refresh**.
 
 The dashboard does not control download clients. Seerr request and Sonarr/Radarr
 library actions are available only to Admins and Moderators.

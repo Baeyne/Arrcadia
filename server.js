@@ -643,6 +643,10 @@ async function sonarrEpisodes(entry, seriesId) {
     seasonNumber: Number(episode.seasonNumber),
     episodeNumber: Number(episode.episodeNumber),
     title: String(episode.title || "Untitled episode"),
+    airDate: String(episode.airDate || ""),
+    airDateUtc: String(episode.airDateUtc || ""),
+    overview: String(episode.overview || ""),
+    runtime: Number(episode.runtime) || 0,
     episodeFileId: Number(episode.episodeFileId) || 0,
     hasFile: Boolean(episode.hasFile || Number(episode.episodeFileId) > 0),
     monitored: Boolean(episode.monitored)
@@ -792,6 +796,37 @@ async function sonarrData(entry) {
     library: listFrom(series).map((item) => mediaLibraryEntry(item, "series", "Sonarr")),
     version: String(status.version || "")
   };
+}
+
+async function sonarrCalendarData(entry, startDate, endDate) {
+  const result = await serviceJson("sonarr", entry,
+    `api/v3/calendar?start=${encodeURIComponent(startDate)}&end=${encodeURIComponent(endDate)}&includeSeries=true`);
+  return listFrom(result).map((episode) => {
+    const series = episode.series || {};
+    return {
+      id: Number(episode.id),
+      seriesId: Number(episode.seriesId || series.id),
+      seasonNumber: Number(episode.seasonNumber),
+      episodeNumber: Number(episode.episodeNumber),
+      seriesTitle: String(series.title || episode.seriesTitle || "Unknown series"),
+      title: String(episode.title || "Untitled episode"),
+      airDate: String(episode.airDate || ""),
+      airDateUtc: String(episode.airDateUtc || ""),
+      hasFile: Boolean(episode.hasFile || Number(episode.episodeFileId) > 0),
+      monitored: Boolean(episode.monitored)
+    };
+  }).filter((episode) =>
+    Number.isSafeInteger(episode.id) && episode.id > 0 &&
+    Number.isSafeInteger(episode.seriesId) && episode.seriesId > 0 &&
+    Number.isSafeInteger(episode.seasonNumber) && episode.seasonNumber >= 0 &&
+    Number.isSafeInteger(episode.episodeNumber) && episode.episodeNumber >= 0 &&
+    (episode.airDate || episode.airDateUtc));
+}
+
+function validCalendarDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
 }
 
 async function radarrData(entry) {
@@ -1451,6 +1486,26 @@ async function handleApi(request, response, url) {
     return sendJson(response, 200, { services: publicConnections(readConnections()) });
   }
 
+  if (pathname === "/api/calendar" && request.method === "GET") {
+    const startDate = url.searchParams.get("start");
+    const endDate = url.searchParams.get("end");
+    if (!validCalendarDate(startDate) || !validCalendarDate(endDate)) {
+      throw new HttpError(400, "Choose a valid calendar date range.");
+    }
+    const startTime = Date.parse(`${startDate}T00:00:00.000Z`);
+    const endTime = Date.parse(`${endDate}T00:00:00.000Z`);
+    if (endTime < startTime || endTime - startTime > 42 * 24 * 60 * 60 * 1000) {
+      throw new HttpError(400, "The calendar date range must be no more than 43 days.");
+    }
+    const entry = readConnections().sonarr;
+    if (!entry || !entry.url || !entry.credentials || !entry.credentials.secret) {
+      throw new HttpError(404, "Sonarr is not configured.");
+    }
+    return sendJson(response, 200, {
+      events: await sonarrCalendarData(entry, startDate, endDate)
+    });
+  }
+
   if (pathname === "/api/dashboard" && request.method === "GET") {
     return sendJson(response, 200, dashboardForUser(await loadDashboard(), user));
   }
@@ -1610,9 +1665,29 @@ async function handleApi(request, response, url) {
     const entry = readConnections().sonarr;
     if (!entry) throw new HttpError(404, "Sonarr is not configured.");
     const episodes = await sonarrEpisodes(entry, seriesId);
+    const files = listFrom(await serviceJson("sonarr", entry, `api/v3/episodefile?seriesId=${seriesId}`));
+    const filesById = new Map(files.map((file) => {
+      const relativePath = String(file.relativePath || file.path || "");
+      const quality = file.quality && file.quality.quality || {};
+      return [Number(file.id), {
+        name: relativePath.split(/[\\/]/).pop(),
+        quality: String(quality.name || ""),
+        size: Number(file.size) || 0
+      }];
+    }).filter(([id]) => Number.isSafeInteger(id) && id > 0));
     return sendJson(response, 200, {
-      episodes: episodes.map(({ id, seasonNumber, episodeNumber, title, hasFile, monitored }) => ({
-        id, seasonNumber, episodeNumber, title, hasFile: hasFile || false, monitored
+      episodes: episodes.map((episode) => ({
+        id: episode.id,
+        seasonNumber: episode.seasonNumber,
+        episodeNumber: episode.episodeNumber,
+        title: episode.title,
+        airDate: episode.airDate,
+        airDateUtc: episode.airDateUtc,
+        overview: episode.overview,
+        runtime: episode.runtime,
+        hasFile: episode.hasFile,
+        monitored: episode.monitored,
+        file: filesById.get(episode.episodeFileId) || null
       }))
     });
   }

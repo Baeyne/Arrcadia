@@ -26,6 +26,56 @@
 .service-data{display:block;color:#aab19f;margin-top:8px;font-size:9px;line-height:1.45}
 @media(max-width:720px){.auth-card{padding:21px}.connection-row{grid-template-columns:1fr 1fr;gap:10px}.connection-name{grid-column:1/-1;grid-row:auto;padding:0}.connection-actions{grid-column:1/-1;justify-content:flex-start}.credential-pair{grid-template-columns:1fr}.settings-actions{margin-top:8px}}
 .admin-only[hidden]{display:none!important}
+.calendar-panel{padding:16px}
+.calendar-toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.calendar-toolbar h2{flex:1;margin:0;text-align:center;font:700 18px var(--display)}
+.calendar-toolbar button{min-width:36px}
+.calendar-status{min-height:18px;margin:0 0 10px;color:#aab19f;font-size:10px}
+.calendar-weekdays,.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.calendar-weekdays{border:1px solid var(--border);border-bottom:0;background:#191c17}
+.calendar-weekdays span{padding:8px;text-align:center;color:#aab19f;font:10px var(--mono);text-transform:uppercase}
+.calendar-grid-scroll{overflow-x:auto}
+.calendar-grid{min-width:720px;border-top:1px solid var(--border);border-left:1px solid var(--border)}
+.calendar-day{min-width:0;min-height:136px;padding:7px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:#151713}
+.calendar-outside{background:#121410;color:#686e62}
+.calendar-today{box-shadow:inset 0 0 0 1px var(--green)}
+.calendar-day-number{display:inline-grid;width:24px;height:24px;place-items:center;margin-bottom:5px;border-radius:50%;font:11px var(--mono)}
+.calendar-today .calendar-day-number{background:var(--green);color:#171a16}
+.calendar-day-events{display:grid;gap:4px}
+.calendar-event{min-width:0;padding:5px;border-left:2px solid #85b849;border-radius:2px;background:#1d2419}
+.calendar-event b,.calendar-event span,.calendar-event small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.calendar-event b{font-size:9px}
+.calendar-event span,.calendar-event small{margin-top:2px;color:#aab19f;font-size:8px}
+.calendar-event small i{font-style:normal}
+.calendar-event .calendar-downloaded{color:var(--green)}
+.calendar-event .calendar-missing{color:var(--orange)}
+.calendar-event .calendar-unmonitored{color:var(--muted)}
+.calendar-more{color:#aab19f;font-size:9px}
+.series-manage-dialog{width:min(980px,calc(100vw - 28px))}
+.series-manage-dialog .library-add-card{max-height:calc(100vh - 28px);overflow-y:auto}
+.series-season-list{display:grid;gap:10px}
+.series-season-panel{overflow:hidden;border:1px solid var(--border);border-radius:5px;background:#141612}
+.series-season-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px;border-bottom:1px solid var(--border);background:#1b1e19}
+.series-season-toggle{display:flex;align-items:center;gap:8px;min-width:0;border:0;background:transparent;text-align:left}
+.series-season-toggle b{font-size:12px}
+.series-season-toggle small{color:#92988c;font-size:9px}
+.series-season-chevron{color:var(--green);transition:transform .15s ease}
+.series-season-toggle[aria-expanded="false"] .series-season-chevron{transform:rotate(-90deg)}
+.series-season-actions,.series-episode-actions{display:flex;align-items:center;gap:5px}
+.series-season-actions button,.series-episode-actions button{white-space:nowrap}
+.series-season-episodes[hidden]{display:none}
+.series-episode-row{display:grid;grid-template-columns:60px minmax(0,1fr) 92px auto;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid #252821}
+.series-episode-row:last-child{border-bottom:0}
+.series-episode-code{color:#92988c;font:10px var(--mono)}
+.series-episode-description{display:grid;min-width:0;gap:3px}
+.series-episode-description b{overflow:hidden;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+.series-episode-description small{overflow:hidden;color:#92988c;font-size:9px;text-overflow:ellipsis;white-space:nowrap}
+.series-episode-file{color:#aab19f!important}
+.series-file-status{font-size:9px}
+.series-file-downloaded{color:var(--green)}
+.series-file-missing{color:var(--orange)}
+.series-file-unmonitored{color:var(--muted)}
+@media(max-width:720px){.calendar-panel{padding:9px}.calendar-weekdays,.calendar-grid{min-width:630px}.calendar-day{min-height:108px;padding:5px}.calendar-event{padding:4px}.series-season-header{align-items:flex-start;flex-direction:column}.series-season-toggle{flex-wrap:wrap}.series-season-actions{width:100%;justify-content:flex-end}.series-episode-row{grid-template-columns:48px minmax(0,1fr) auto;gap:6px;padding:8px}.series-file-status{grid-column:2}.series-episode-actions{grid-column:2/-1;justify-content:flex-end}.series-episode-actions button{flex:1}}
 .storage-meter{height:5px;margin-top:8px;overflow:hidden;border-radius:4px;background:#30352c}
 .storage-meter[hidden]{display:none}
 .storage-meter i{display:block;width:0;height:100%;border-radius:4px;background:var(--green);transition:width .25s ease}

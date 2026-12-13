@@ -17,6 +17,9 @@ let serviceHealth = [];
 let dashboardSummary = {};
 let libraryFilter = "all";
 let downloadFilter = "all";
+let calendarMonth = new Date(new Date().getFullYear(),new Date().getMonth(),1);
+let calendarEvents=[];
+let calendarLoadId=0;
 let toastTimer;
 let dashboardRefreshTimer;
 let downloadsRefreshTimer=null;
@@ -178,6 +181,82 @@ function renderDownloads(){
   document.getElementById("active-download-count").textContent=configured?dashboardSummary.activeDownloads:"—";
   document.getElementById("downloads-speed").textContent=configured?formatSpeed(dashboardSummary.downloadSpeed):"—";
   document.getElementById("downloads-completed-count").textContent=configured?dashboardSummary.completedDownloads:"—";
+}
+function calendarDateKey(date){
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+}
+function calendarRange(){
+  const first=new Date(calendarMonth.getFullYear(),calendarMonth.getMonth(),1);
+  first.setDate(first.getDate()-((first.getDay()+6)%7));
+  const last=new Date(first);
+  last.setDate(first.getDate()+41);
+  return {start:calendarDateKey(first),end:calendarDateKey(last),first};
+}
+function calendarEventDateKey(event){
+  if(/^\d{4}-\d{2}-\d{2}$/.test(event.airDate||""))return event.airDate;
+  const date=new Date(event.airDateUtc||"");
+  return Number.isNaN(date.getTime())?"":calendarDateKey(date);
+}
+function calendarEventTime(event){
+  const date=new Date(event.airDateUtc||"");
+  return Number.isNaN(date.getTime())?"":new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}).format(date);
+}
+function calendarEpisodeCode(event){
+  return `S${String(event.seasonNumber).padStart(2,"0")}E${String(event.episodeNumber).padStart(2,"0")}`;
+}
+function renderCalendar(){
+  const label=new Intl.DateTimeFormat(undefined,{month:"long",year:"numeric"}).format(calendarMonth);
+  document.getElementById("calendar-month-label").textContent=label;
+  const {first}=calendarRange();
+  const byDate=new Map();
+  calendarEvents.forEach(event=>{
+    const key=calendarEventDateKey(event);
+    if(!key)return;
+    if(!byDate.has(key))byDate.set(key,[]);
+    byDate.get(key).push(event);
+  });
+  const days=Array.from({length:42},(_,index)=>{
+    const date=new Date(first);
+    date.setDate(first.getDate()+index);
+    const key=calendarDateKey(date);
+    const events=byDate.get(key)||[];
+    const entries=events.slice(0,4).map(event=>{
+      const code=calendarEpisodeCode(event);
+      const time=calendarEventTime(event);
+      const status=event.hasFile?"Downloaded":event.monitored?"Missing":"Unmonitored";
+      const statusClass=event.hasFile?"calendar-downloaded":event.monitored?"calendar-missing":"calendar-unmonitored";
+      return `<article class="calendar-event"><b>${escapeHtml(event.seriesTitle)}</b><span>${escapeHtml(code)} · ${escapeHtml(event.title)}</span><small>${time?`${escapeHtml(time)} · `:""}<i class="${statusClass}">${status}</i></small></article>`;
+    }).join("");
+    const more=events.length>4?`<span class="calendar-more">+${events.length-4} more</span>`:"";
+    const outside=date.getMonth()!==calendarMonth.getMonth();
+    const today=key===calendarDateKey(new Date());
+    const dayLabel=new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"}).format(date);
+    return `<div class="calendar-day${outside?" calendar-outside":""}${today?" calendar-today":""}" role="gridcell" aria-label="${escapeHtml(dayLabel)}"><span class="calendar-day-number">${date.getDate()}</span><div class="calendar-day-events">${entries}${more}</div></div>`;
+  }).join("");
+  document.getElementById("calendar-grid").innerHTML=days;
+}
+async function loadCalendar(){
+  const loadId=++calendarLoadId;
+  const status=document.getElementById("calendar-status");
+  const {start,end}=calendarRange();
+  renderCalendar();
+  status.textContent="Loading episodes from Sonarr…";
+  try{
+    const result=await apiRequest(`/api/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
+    if(loadId!==calendarLoadId)return;
+    calendarEvents=result.events;
+    renderCalendar();
+    status.textContent=`${calendarEvents.length} Sonarr episode${calendarEvents.length===1?"":"s"} in this view`;
+  }catch(error){
+    if(loadId!==calendarLoadId)return;
+    calendarEvents=[];
+    renderCalendar();
+    status.textContent=`Could not load the Sonarr calendar: ${error.message}`;
+  }
+}
+function moveCalendarMonth(amount){
+  calendarMonth=new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()+amount,1);
+  loadCalendar();
 }
 function renderServiceHealth(){
   const stateById=Object.fromEntries(serviceHealth.map(item=>[item.id,item]));
@@ -545,38 +624,65 @@ async function deleteLibraryItem(button){
   }catch(error){toast(error.message);}
   finally{button.disabled=false;}
 }
-function selectedSeriesEpisodes(){
-  const scope=document.getElementById("series-scope-select").value;
+function selectedSeriesEpisodes(button){
+  const scope=button.dataset.seriesScope;
   if(scope==="series")return managedSeriesEpisodes;
   if(scope==="season"){
-    const seasonNumber=Number(document.getElementById("series-season-select").value);
+    const seasonNumber=Number(button.dataset.seasonNumber);
     return managedSeriesEpisodes.filter(episode=>episode.seasonNumber===seasonNumber);
   }
-  const episodeId=Number(document.getElementById("series-episode-select").value);
-  return managedSeriesEpisodes.filter(episode=>episode.id===episodeId);
+  if(scope==="episode"){
+    const episodeId=Number(button.dataset.episodeId);
+    return managedSeriesEpisodes.filter(episode=>episode.id===episodeId);
+  }
+  return [];
 }
 function updateSeriesManagerControls(){
-  const scope=document.getElementById("series-scope-select").value;
-  document.getElementById("series-season-field").hidden=scope!=="season";
-  document.getElementById("series-episode-field").hidden=scope!=="episode";
-  const selected=selectedSeriesEpisodes();
-  document.getElementById("series-delete-files").disabled=seriesManagerLoading||!selected.some(episode=>episode.hasFile);
-  document.getElementById("series-search-again").disabled=seriesManagerLoading||!managedSeries||(scope!=="series"&&!selected.length);
+  document.querySelectorAll("#series-manage-dialog [data-series-action]").forEach(button=>{
+    const selected=selectedSeriesEpisodes(button);
+    const hasSelection=selected.length>0;
+    const hasFiles=selected.some(episode=>episode.hasFile);
+    button.disabled=seriesManagerLoading||!hasSelection||
+      (button.dataset.seriesAction==="delete"&&!hasFiles);
+  });
+}
+function formatEpisodeDate(episode){
+  const dateOnly=episode.airDate||"";
+  let date;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)){
+    const [year,month,day]=dateOnly.split("-").map(Number);
+    date=new Date(year,month-1,day);
+  }else{
+    date=new Date(episode.airDateUtc||"");
+  }
+  return Number.isNaN(date.getTime())?"Air date unavailable"
+    :new Intl.DateTimeFormat(undefined,{dateStyle:"medium"}).format(date);
 }
 function renderSeriesManagerEpisodes(){
   const seasons=[...new Set(managedSeriesEpisodes.map(episode=>episode.seasonNumber))].sort((a,b)=>a-b);
-  document.getElementById("series-season-select").innerHTML=seasons.map(season=>
-    `<option value="${season}">${season===0?"Specials":`Season ${season}`}</option>`).join("");
-  document.getElementById("series-episode-select").innerHTML=managedSeriesEpisodes
-    .slice().sort((a,b)=>a.seasonNumber-b.seasonNumber||a.episodeNumber-b.episodeNumber)
-    .map(episode=>{
-      const season=episode.seasonNumber===0?"Specials":`S${String(episode.seasonNumber).padStart(2,"0")}`;
-      const episodeNumber=`E${String(episode.episodeNumber).padStart(2,"0")}`;
-      return `<option value="${episode.id}">${season}${episodeNumber} · ${escapeHtml(episode.title)} · ${episode.hasFile?"Downloaded":"Missing"}</option>`;
+  const sortedEpisodes=managedSeriesEpisodes.slice()
+    .sort((a,b)=>a.seasonNumber-b.seasonNumber||a.episodeNumber-b.episodeNumber);
+  const markup=seasons.map(season=>{
+    const episodes=sortedEpisodes.filter(episode=>episode.seasonNumber===season);
+    const downloaded=episodes.filter(episode=>episode.hasFile).length;
+    const heading=season===0?"Specials":`Season ${season}`;
+    const seasonId=`series-season-episodes-${season}`;
+    const episodeRows=episodes.map(episode=>{
+      const code=`S${String(episode.seasonNumber).padStart(2,"0")}E${String(episode.episodeNumber).padStart(2,"0")}`;
+      const status=episode.hasFile?"Downloaded":episode.monitored?"Missing":"Unmonitored";
+      const statusClass=episode.hasFile?"series-file-downloaded":episode.monitored?"series-file-missing":"series-file-unmonitored";
+      const file=episode.file;
+      const fileDetails=file
+        ?`<small class="series-episode-file">${escapeHtml(file.name||"Media file")}${file.quality?` · ${escapeHtml(file.quality)}`:""}${file.size?` · ${formatBytes(file.size)}`:""}</small>`
+        :`<small class="series-episode-file">${episode.hasFile?"File details unavailable":escapeHtml(status)}</small>`;
+      return `<div class="series-episode-row"><span class="series-episode-code">${code}</span><div class="series-episode-description"><b>${escapeHtml(episode.title)}</b><small>${escapeHtml(formatEpisodeDate(episode))}${episode.runtime?` · ${episode.runtime} min`:""}</small>${fileDetails}</div><span class="series-file-status ${statusClass}">${status}</span><div class="series-episode-actions"><button class="small-action deny" data-series-action="delete" data-series-scope="episode" data-episode-id="${episode.id}" type="button" ${episode.hasFile?"":"disabled"}>Delete file</button><button class="small-action" data-series-action="search" data-series-scope="episode" data-episode-id="${episode.id}" type="button">Search</button></div></div>`;
     }).join("");
+    return `<section class="series-season-panel"><div class="series-season-header"><button class="series-season-toggle" data-season-toggle aria-expanded="true" aria-controls="${seasonId}" type="button"><span class="series-season-chevron">⌄</span><b>${heading}</b><small>${downloaded} of ${episodes.length} episodes downloaded</small></button><div class="series-season-actions"><button class="small-action deny" data-series-action="delete" data-series-scope="season" data-season-number="${season}" type="button" ${downloaded?"":"disabled"}>Delete files</button><button class="small-action" data-series-action="search" data-series-scope="season" data-season-number="${season}" type="button">Search season</button></div></div><div class="series-season-episodes" id="${seasonId}">${episodeRows}</div></section>`;
+  }).join("");
   const downloaded=managedSeriesEpisodes.filter(episode=>episode.hasFile).length;
+  document.getElementById("series-season-list").innerHTML=markup||`<div class="empty-state">Sonarr returned no episodes for this series.</div>`;
   document.getElementById("series-manager-message").textContent=
-    `${managedSeriesEpisodes.length} episodes · ${downloaded} with files. The Sonarr series remains monitored.`;
+    `${managedSeriesEpisodes.length} episodes · ${downloaded} with files.`;
   updateSeriesManagerControls();
 }
 async function loadManagedSeriesEpisodes(){
@@ -590,29 +696,29 @@ async function openSeriesManager(button){
   managedSeriesEpisodes=[];
   seriesManagerLoading=true;
   document.getElementById("series-manager-title").textContent=managedSeries.title;
-  document.getElementById("series-scope-select").value="series";
   document.getElementById("series-manager-message").textContent="Loading episodes from Sonarr…";
+  document.getElementById("series-season-list").innerHTML="";
   document.getElementById("series-manage-dialog").showModal();
   updateSeriesManagerControls();
   try{await loadManagedSeriesEpisodes();}
   catch(error){document.getElementById("series-manager-message").textContent=error.message;}
   finally{seriesManagerLoading=false;updateSeriesManagerControls();}
 }
-function seriesSelectionPayload(){
-  const scope=document.getElementById("series-scope-select").value;
+function seriesSelectionPayload(button){
+  const scope=button.dataset.seriesScope;
   const payload={scope};
-  if(scope==="season")payload.seasonNumber=Number(document.getElementById("series-season-select").value);
-  if(scope==="episode")payload.episodeId=Number(document.getElementById("series-episode-select").value);
+  if(scope==="season")payload.seasonNumber=Number(button.dataset.seasonNumber);
+  if(scope==="episode")payload.episodeId=Number(button.dataset.episodeId);
   return payload;
 }
-async function deleteSelectedSeriesFiles(){
+async function deleteSelectedSeriesFiles(button,payload){
   if(!managedSeries)return;
-  const payload=seriesSelectionPayload();
   const scopeLabel=payload.scope==="series"?"all episode files in this series"
     :payload.scope==="season"?`all episode files in Season ${payload.seasonNumber}`:"the selected episode file";
   if(!window.confirm(`Permanently delete ${scopeLabel} for "${managedSeries.title}"? The Sonarr series will remain monitored so it can be searched again.`))return;
-  const button=document.getElementById("series-delete-files");
   button.disabled=true;
+  seriesManagerLoading=true;
+  updateSeriesManagerControls();
   try{
     const result=await apiRequest(`/api/library/sonarr/${managedSeries.serviceItemId}/files`,{
       method:"DELETE",
@@ -622,22 +728,23 @@ async function deleteSelectedSeriesFiles(){
     await loadManagedSeriesEpisodes();
     document.getElementById("series-manager-message").textContent=`Deleted ${result.deletedFiles} episode file${result.deletedFiles===1?"":"s"}.`;
   }catch(error){document.getElementById("series-manager-message").textContent=error.message;}
-  finally{updateSeriesManagerControls();}
+  finally{seriesManagerLoading=false;updateSeriesManagerControls();}
 }
-async function searchSelectedSeries(){
+async function searchSelectedSeries(button,payload){
   if(!managedSeries)return;
-  const button=document.getElementById("series-search-again");
   button.disabled=true;
+  seriesManagerLoading=true;
+  updateSeriesManagerControls();
   try{
     const result=await apiRequest(`/api/library/sonarr/${managedSeries.serviceItemId}/search`,{
       method:"POST",
-      body:JSON.stringify(seriesSelectionPayload())
+      body:JSON.stringify(payload)
     });
     document.getElementById("series-manager-message").textContent=`Sonarr ${result.command} queued.`;
     toast(`Search queued for ${managedSeries.title}.`);
     await refreshDashboard();
   }catch(error){document.getElementById("series-manager-message").textContent=error.message;}
-  finally{updateSeriesManagerControls();}
+  finally{seriesManagerLoading=false;updateSeriesManagerControls();}
 }
 async function updateRequestStatus(button){
   const action=button.dataset.requestAction;
@@ -792,9 +899,10 @@ async function clearServiceConnection(id){
 function showView(name){
   document.querySelectorAll(".view").forEach(el=>el.classList.toggle("active",el.id===`view-${name}`));
   document.querySelectorAll(".nav-item,.service-link").forEach(el=>el.classList.toggle("active",el.dataset.view===name));
-  const title={overview:"Overview",requests:"Requests",library:"Library",downloads:"Downloads",services:"Services",settings:"Settings"}[name]||"Overview";
+  const title={overview:"Overview",requests:"Requests",library:"Library",calendar:"Calendar",downloads:"Downloads",services:"Services",settings:"Settings"}[name]||"Overview";
   document.getElementById("page-name").textContent=title;
   if(name==="settings")renderSettingsTab();
+  if(name==="calendar")loadCalendar();
   if(name==="downloads")scheduleDownloadsRefresh();
   else stopDownloadsRefresh();
   window.scrollTo({top:0,behavior:"smooth"});
@@ -810,6 +918,22 @@ document.addEventListener("click",event=>{
   if(libraryDelete){deleteLibraryItem(libraryDelete);return}
   const seriesManage=event.target.closest("[data-series-manage]");
   if(seriesManage){openSeriesManager(seriesManage);return}
+  const seriesAction=event.target.closest("[data-series-action]");
+  if(seriesAction){
+    const payload=seriesSelectionPayload(seriesAction);
+    if(seriesAction.dataset.seriesAction==="delete")deleteSelectedSeriesFiles(seriesAction,payload);
+    else searchSelectedSeries(seriesAction,payload);
+    return;
+  }
+  const seasonToggle=event.target.closest("[data-season-toggle]");
+  if(seasonToggle){
+    const content=document.getElementById(seasonToggle.getAttribute("aria-controls"));
+    if(content){
+      content.hidden=!content.hidden;
+      seasonToggle.setAttribute("aria-expanded",String(!content.hidden));
+    }
+    return;
+  }
   const defaultSave=event.target.closest("[data-library-default-save]");
   if(defaultSave){saveLibraryDefaults(defaultSave.closest("[data-library-default-service]"));return}
   const defaultClear=event.target.closest("[data-library-default-clear]");
@@ -836,7 +960,6 @@ document.addEventListener("click",event=>{
   const clear=event.target.closest(".clear-service");
   if(clear){clearServiceConnection(clear.dataset.service);return}
 });
-document.querySelectorAll(".nav-item,.service-link").forEach(el=>el.addEventListener("click",()=>showView(el.dataset.view)));
 document.querySelectorAll(".filter-tab[data-library-filter]").forEach(button=>button.addEventListener("click",()=>{
   document.querySelectorAll(".filter-tab[data-library-filter]").forEach(tab=>tab.classList.toggle("active",tab===button));
   renderLibrary(button.dataset.libraryFilter,document.getElementById("library-search").value);
@@ -914,7 +1037,7 @@ document.getElementById("global-search").addEventListener("input",event=>{
   const term=event.target.value.trim().toLowerCase();
   const results=document.getElementById("search-results");
   if(!term){results.innerHTML="";return}
-  const matches=[...library.filter(x=>x.title.toLowerCase().includes(term)).map(x=>({label:x.title,detail:"Library",view:"library",logo:x.kind==="series"?"TV":"MV",className:x.kind==="series"?"sonarr":"radarr"})),...services.filter(x=>x.name.toLowerCase().includes(term)).map(x=>({label:x.name,detail:"Service",view:"services",logo:x.logo,className:x.className}))];
+  const matches=[...library.filter(x=>x.title.toLowerCase().includes(term)).map(x=>({label:x.title,detail:"Library",view:"library",logo:x.kind==="series"?"TV":"MV",className:x.kind==="series"?"sonarr":"radarr"})),...services.filter(x=>x.name.toLowerCase().includes(term)).map(x=>({label:x.name,detail:"Service",view:"services",logo:x.logo,className:x.className})),...("calendar".includes(term)?[{label:"Calendar",detail:"Sonarr schedule",view:"calendar",logo:"▦",className:"sonarr"}]:[])];
   results.innerHTML=matches.map(r=>`<div class="search-result" data-view="${r.view}"><span class="service-logo ${r.className}">${r.logo}</span>${escapeHtml(r.label)}<span style="margin-left:auto;color:#7e8578">${escapeHtml(r.detail)}</span></div>`).join("")||`<div class="empty-state">No results found.</div>`;
 });
 document.addEventListener("keydown",event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){event.preventDefault();document.getElementById("search-dialog").showModal();document.getElementById("global-search").focus()}});
@@ -948,11 +1071,14 @@ document.getElementById("library-add-title").addEventListener("keydown",event=>{
 });
 document.getElementById("library-add-submit").addEventListener("click",addSelectedLibraryTitle);
 document.getElementById("close-series-manager").addEventListener("click",()=>document.getElementById("series-manage-dialog").close());
-document.getElementById("series-scope-select").addEventListener("change",updateSeriesManagerControls);
-document.getElementById("series-season-select").addEventListener("change",updateSeriesManagerControls);
-document.getElementById("series-episode-select").addEventListener("change",updateSeriesManagerControls);
-document.getElementById("series-delete-files").addEventListener("click",deleteSelectedSeriesFiles);
-document.getElementById("series-search-again").addEventListener("click",searchSelectedSeries);
+document.getElementById("calendar-previous").addEventListener("click",()=>moveCalendarMonth(-1));
+document.getElementById("calendar-next").addEventListener("click",()=>moveCalendarMonth(1));
+document.getElementById("calendar-today").addEventListener("click",()=>{
+  const today=new Date();
+  calendarMonth=new Date(today.getFullYear(),today.getMonth(),1);
+  loadCalendar();
+});
+document.getElementById("calendar-refresh").addEventListener("click",loadCalendar);
 document.getElementById("today-label").textContent=new Intl.DateTimeFormat(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"}).format(new Date()).toUpperCase();
-renderRequests();renderLibrary();renderDownloads();renderServices();
+renderRequests();renderLibrary();renderDownloads();renderServices();renderCalendar();
 bootstrap();
