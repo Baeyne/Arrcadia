@@ -142,7 +142,7 @@ function formatBytes(bytes){
   const units=["KiB","MiB","GiB","TiB","PiB"];
   let unit=-1;
   while(value>=1024&&unit<units.length-1){value/=1024;unit++;}
-  return `${value.toFixed(value>=10?1:2)} ${units[unit]}`;
+  return `${value.toFixed(2)} ${units[unit]}`;
 }
 function renderStorageCard(storage){
   const state=serviceHealth.find(item=>item.id==="truenas");

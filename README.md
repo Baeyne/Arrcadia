@@ -87,10 +87,9 @@ in service URLs.
 
 qBittorrent uses its Web UI username and password rather than an API key.
 For TrueNAS, enter the server URL, username, and a read-only API key with the
-`FILESYSTEM_ATTRS_READ` role. Arrcadia connects to TrueNAS's `/api/current`
-WebSocket API and reads `filesystem.statfs` for `/mnt/MainStorage` only; no
-other pools or datasets are queried. The API key is encrypted at rest with the
-other service credentials.
+`POOL_READ` role. Arrcadia connects to TrueNAS's `/api/current` WebSocket API
+and queries pool-level `allocated` and `free` values for `MainStorage` only.
+The API key is encrypted at rest with the other service credentials.
 
 See TrueNAS's [Installing Custom Apps](https://apps.truenas.com/managing-apps/installing-custom-apps/)
 guide for the Custom App YAML screen and host-path storage configuration.

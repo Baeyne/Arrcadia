@@ -14,6 +14,8 @@ process.env.ARRCADIA_MASTER_KEY = "ab".repeat(32);
 const { loadDashboard, sendLibraryPoster, sendTmdbPoster, writeConnections, server } = require("./server");
 const originalWebSocket = global.WebSocket;
 const trueNASRequests = [];
+const trueNASUsedBytes = 17.79 * 1024 ** 4;
+const trueNASAvailableBytes = 8.23 * 1024 ** 4;
 class FakeWebSocket extends EventTarget {
   constructor(url) {
     super();
@@ -40,9 +42,13 @@ class FakeWebSocket extends EventTarget {
       assert.equal(new URL(this.url).pathname, "/api/current");
       result = { response_type: "SUCCESS" };
     } else {
-      assert.equal(request.method, "filesystem.statfs");
-      assert.deepEqual(request.params, ["/mnt/MainStorage"]);
-      result = { total_bytes: 1000000000, free_bytes: 250000000, avail_bytes: 200000000 };
+      assert.equal(request.method, "pool.query");
+      assert.deepEqual(request.params, [[["name", "=", "MainStorage"]]]);
+      result = [{
+        name: "MainStorage",
+        allocated: trueNASUsedBytes,
+        free: trueNASAvailableBytes
+      }];
     }
     queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", {
       data: JSON.stringify({ jsonrpc: "2.0", id: request.id, result })
@@ -255,12 +261,12 @@ test("dashboard aggregates live service data without returning credentials", asy
   assert.equal(dashboard.services.every((service) => service.ok), true);
   assert.deepEqual(dashboard.storage, {
     pool: "MainStorage",
-    totalBytes: 1000000000,
-    usedBytes: 750000000,
-    availableBytes: 200000000,
-    usedPercent: 75
+    totalBytes: trueNASUsedBytes + trueNASAvailableBytes,
+    usedBytes: trueNASUsedBytes,
+    availableBytes: trueNASAvailableBytes,
+    usedPercent: 68.4
   });
-  assert.deepEqual(trueNASRequests.map(request => request.method), ["auth.login_ex", "filesystem.statfs"]);
+  assert.deepEqual(trueNASRequests.map(request => request.method), ["auth.login_ex", "pool.query"]);
   assert.deepEqual(dashboard.library.map((item) => item.title), ["Under the Dome", "Live Movie", "Local Poster Fallback"]);
   assert.equal(dashboard.library[0].posterUrl, "/api/library/sonarr/1/poster");
   assert.equal(dashboard.library[0].overview, "A series overview.");
@@ -433,10 +439,10 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   assert.ok(adminDashboard.result.services[0].url);
   assert.deepEqual(adminDashboard.result.storage, {
     pool: "MainStorage",
-    totalBytes: 1000000000,
-    usedBytes: 750000000,
-    availableBytes: 200000000,
-    usedPercent: 75
+    totalBytes: trueNASUsedBytes + trueNASAvailableBytes,
+    usedBytes: trueNASUsedBytes,
+    availableBytes: trueNASAvailableBytes,
+    usedPercent: 68.4
   });
   const adminDownloads = await request("/api/downloads", { cookie: adminCookie });
   assert.equal(adminDownloads.status, 200);

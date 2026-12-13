@@ -452,23 +452,25 @@ function truenasRpc(entry, method, params) {
 }
 
 async function truenasStorageData(entry) {
-  const stats = await truenasRpc(entry, "filesystem.statfs", ["/mnt/MainStorage"]);
-  const totalBytes = Number(stats && stats.total_bytes);
-  const freeBytes = Number(stats && stats.free_bytes);
-  const availableBytes = Number(stats && stats.avail_bytes);
-  if (!stats || stats.total_bytes == null || stats.free_bytes == null || stats.avail_bytes == null ||
-      !Number.isFinite(totalBytes) || totalBytes <= 0 ||
-      !Number.isFinite(freeBytes) || freeBytes < 0 || freeBytes > totalBytes ||
-      !Number.isFinite(availableBytes) || availableBytes < 0 || availableBytes > freeBytes) {
+  const pools = await truenasRpc(entry, "pool.query", [[["name", "=", "MainStorage"]]]);
+  const pool = Array.isArray(pools)
+    ? pools.find(item => item && item.name === "MainStorage")
+    : null;
+  const usedBytes = Number(pool && pool.allocated);
+  const availableBytes = Number(pool && pool.free);
+  const totalBytes = usedBytes + availableBytes;
+  if (!pool || pool.allocated == null || pool.free == null ||
+      !Number.isFinite(usedBytes) || usedBytes < 0 ||
+      !Number.isFinite(availableBytes) || availableBytes < 0 ||
+      !Number.isFinite(totalBytes) || totalBytes <= 0) {
     throw new HttpError(502, "TrueNAS returned invalid MainStorage capacity data.");
   }
-  const usedBytes = totalBytes - freeBytes;
   return {
     pool: "MainStorage",
     totalBytes,
     usedBytes,
     availableBytes,
-    usedPercent: Math.min(100, Math.round(usedBytes / totalBytes * 100))
+    usedPercent: Math.min(100, Math.round(usedBytes / totalBytes * 1000) / 10)
   };
 }
 
