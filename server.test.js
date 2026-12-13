@@ -67,6 +67,7 @@ after(() => {
 const sonarrDeletedFiles = [];
 const sonarrCommands = [];
 let expectedQbittorrentPassword = "qbit-password";
+let qbittorrentLoginStatus = 204;
 const credentials = {
   sonarr: { url: "http://sonarr.test:8989", credentials: { secret: "sonarr-secret" } },
   radarr: { url: "http://radarr.test:7878", credentials: { secret: "radarr-secret" } },
@@ -269,7 +270,13 @@ async function fakeServiceFetch(input, options = {}) {
       const body = new URLSearchParams(options.body);
       assert.equal(body.get("username"), "qbit-user");
       assert.equal(body.get("password"), expectedQbittorrentPassword);
-      return new Response("Ok.", { headers: { "Set-Cookie": "SID=test-session; Path=/" } });
+      return qbittorrentLoginStatus === 204
+        ? new Response(null, { status: 204, headers: { "Set-Cookie": "SID=test-session; Path=/" } })
+        : new Response("Ok.", { headers: { "Set-Cookie": "SID=test-session; Path=/" } });
+    }
+    if (url.pathname === "/api/v2/transfer/info") {
+      assert.equal(options.headers.Cookie, "SID=test-session");
+      return jsonResponse({ dl_info_speed: 2048 });
     }
     assert.equal(options.headers.Cookie, "SID=test-session");
     return jsonResponse([{ hash: "torrent-1", name: "Live Torrent", progress: 0.25, dlspeed: 1024, eta: 600, state: "downloading" }]);
@@ -435,6 +442,13 @@ test("accounts enforce roles, redact requester identities, and authorize media a
     cookie: adminCookie
   });
   assert.equal(testedQbittorrent.status, 200);
+  qbittorrentLoginStatus = 200;
+  const testedLegacyQbittorrent = await request("/api/services/qbittorrent/test", {
+    method: "POST",
+    cookie: adminCookie
+  });
+  assert.equal(testedLegacyQbittorrent.status, 200);
+  qbittorrentLoginStatus = 204;
 
   const createdModerator = await request("/api/users", {
     method: "POST",
@@ -508,7 +522,7 @@ test("accounts enforce roles, redact requester identities, and authorize media a
   });
   const adminDownloads = await request("/api/downloads", { cookie: adminCookie });
   assert.equal(adminDownloads.status, 200);
-  assert.equal(adminDownloads.result.summary.downloadSpeed, 1501024);
+  assert.equal(adminDownloads.result.summary.downloadSpeed, 1502048);
   assert.equal(adminDownloads.result.downloads[0].title, "Under the Dome");
   assert.ok(adminDownloads.result.services.find((service) => service.id === "sabnzbd").url);
   const moderatorDashboard = await request("/api/dashboard", { cookie: moderatorLogin.cookie });

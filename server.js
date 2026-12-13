@@ -305,6 +305,12 @@ function makeSessionCookie(token, maxAge) {
   return `arrcadia_session=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 }
 
+async function validateQbittorrentLogin(response) {
+  if (response.status === 204) return;
+  if (response.status === 200 && (await response.text()).trim() === "Ok.") return;
+  throw new HttpError(502, "qBittorrent rejected the login. Check its Web UI credentials.");
+}
+
 async function testService(id, entry) {
   if (!entry || !entry.url || !entry.credentials) throw new HttpError(400, "Save this service URL and credentials before testing.");
   try {
@@ -340,7 +346,7 @@ async function testService(id, entry) {
         signal: timeout,
         redirect: "manual"
       });
-      if (response.ok && (await response.text()).trim() !== "Ok.") throw new HttpError(502, "qBittorrent rejected the login. Check its Web UI credentials.");
+      if (response.ok) await validateQbittorrentLogin(response);
     } else if (id === "truenas") {
       if (!entry.credentials.username || !entry.credentials.secret) throw new HttpError(400, "Save the TrueNAS username and API key before testing.");
       await truenasStorageData(entry);
@@ -716,9 +722,7 @@ async function qbittorrentCookie(entry) {
       password: entry.credentials.password
     })
   });
-  if ((await response.text()).trim() !== "Ok.") {
-    throw new HttpError(502, "qBittorrent rejected the login. Check its Web UI credentials.");
-  }
+  await validateQbittorrentLogin(response);
   const setCookie = response.headers.get("set-cookie") || "";
   const cookie = setCookie.split(";")[0];
   if (!cookie.includes("=")) throw new HttpError(502, "qBittorrent did not return a session cookie.");
@@ -1043,9 +1047,15 @@ function qbitState(state) {
 
 async function qbittorrentData(entry) {
   const cookie = await qbittorrentCookie(entry);
-  const torrents = await serviceJson("qbittorrent", entry, "api/v2/torrents/info?limit=100", {
-    headers: { Cookie: cookie }
-  });
+  const [torrents, transferInfo] = await Promise.all([
+    serviceJson("qbittorrent", entry, "api/v2/torrents/info?limit=100", {
+      headers: { Cookie: cookie }
+    }),
+    serviceJson("qbittorrent", entry, "api/v2/transfer/info", {
+      headers: { Cookie: cookie }
+    })
+  ]);
+  const reportedSpeed = Number(transferInfo.dl_info_speed);
   const downloads = listFrom(torrents).map((torrent) => ({
     id: String(torrent.hash || torrent.name),
     title: String(torrent.name || "Untitled torrent"),
@@ -1059,7 +1069,9 @@ async function qbittorrentData(entry) {
   return {
     downloads,
     activeCount: downloads.filter((item) => ["Downloading", "Stalled", "Queued"].includes(item.state)).length,
-    speed: downloads.reduce((total, item) => total + item.downloadSpeed, 0)
+    speed: Number.isFinite(reportedSpeed) && reportedSpeed >= 0
+      ? reportedSpeed
+      : downloads.reduce((total, item) => total + item.downloadSpeed, 0)
   };
 }
 
